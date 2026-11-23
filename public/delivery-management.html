@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MPFSTS - Delivery Management System | सामग्री वितरण प्रबंधन प्रणाली</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f4f7f4;
+  --surface: #ffffff;
+  --ink: #0f172a;
+  --muted: #475569;
+  --brand-navy: #0a4b8f;
+  --green: #1f4d3a;
+  --green-soft: #dcebe2;
+  --wheat: #e0a82e;
+  --wheat-soft: #fbefcf;
+  --line: #cfd9d2;
+  --card-border: #e2e8f0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --ink: #f8fafc;
+    --muted: #94a3b8;
+    --brand-navy: #38bdf8;
+    --green: #34d399;
+    --green-soft: #064e3b;
+    --wheat: #fbbf24;
+    --wheat-soft: #451a03;
+    --line: #334155;
+    --card-border: #334155;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Mukta", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+}
+.portal-header {
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.badge-state {
+  background: #f1f5f9;
+  color: #0a4b8f;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  border: 1px solid #cbd5e1;
+}
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+}
+header {
+  padding: 16px 0 24px;
+}
+h1 {
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  line-height: 1.2;
+  font-weight: 800;
+  margin: 0 0 10px;
+  color: var(--green);
+}
+header p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 20px 0 32px;
+}
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-left: 4px solid var(--brand-navy);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.kpi-card:nth-child(2) { border-left-color: #8b5cf6; }
+.kpi-card:nth-child(3) { border-left-color: var(--wheat); }
+.kpi-card:nth-child(4) { border-left-color: #10b981; }
+.kpi-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.kpi-value { font-size: 1.6rem; font-weight: 800; color: var(--ink); line-height: 1.2; margin: 4px 0 2px; }
+.kpi-sub { font-size: 11px; color: var(--muted); font-weight: 600; }
+h2 {
+  font-size: 1.35rem;
+  font-weight: 800;
+  margin: 36px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sub {
+  color: var(--muted);
+  margin: 0 0 16px;
+  font-size: 0.95rem;
+}
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 8px 0 24px;
+}
+.flow span {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 8px 16px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.95rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+}
+.flow i {
+  font-style: normal;
+  color: var(--wheat);
+  font-weight: 900;
+  font-size: 1.2rem;
+}
+.flow .end {
+  background: var(--wheat);
+  color: #1a211d;
+  border-color: var(--wheat);
+  font-weight: 800;
+}
+.tabs {
+  display: inline-flex;
+  background: var(--green-soft);
+  border-radius: 999px;
+  padding: 4px;
+  margin-bottom: 20px;
+}
+.tabs button {
+  font: inherit;
+  font-weight: 700;
+  border: 0;
+  background: none;
+  color: var(--green);
+  padding: 8px 20px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.tabs button[aria-selected="true"] {
+  background: var(--green);
+  color: #ffffff;
+}
+ol.chain {
+  list-style: none;
+  margin: 0 0 40px;
+  padding: 0;
+  position: relative;
+}
+ol.chain::before {
+  content: "";
+  position: absolute;
+  left: 19px;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  background: var(--line);
+}
+ol.chain li {
+  position: relative;
+  padding: 0 0 20px 56px;
+}
+ol.chain li::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--green);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+}
+.who {
+  display: inline-block;
+  font-weight: 800;
+  color: var(--green);
+  background: var(--green-soft);
+  padding: 2px 10px;
+  border-radius: 6px;
+  margin-right: 8px;
+  font-size: 0.85rem;
+}
+.step {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+}
+.tblwrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 540px;
+}
+th, td {
+  text-align: left;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+th {
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+tr:last-child td { border-bottom: 0; }
+td:first-child, th:first-child { width: 56px; text-align: center; }
+td:nth-child(2) { font-weight: 700; white-space: nowrap; }
+.tip {
+  background: var(--wheat-soft);
+  border-left: 6px solid var(--wheat);
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-top: 48px;
+}
+.tip h2 { margin: 0 0 10px; font-size: 1.3rem; }
+.status {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 16px 0;
+}
+@media (max-width: 600px) {
+  .status { grid-template-columns: 1fr; }
+}
+.status div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 18px;
+}
+.status b { color: var(--green); }
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+</style>
+</head>
+<body>
+<nav class="portal-header">
+  <div class="brand">
+    <span class="badge-state">MPFSTS</span>
+    <strong>उद्यानिकी एवं खाद्य प्रसंस्करण विभाग, मध्य प्रदेश</strong>
+  </div>
+  <div>
+    <a href="/#/delivery-management" style="text-decoration:none; font-weight:700; font-size:13px; color:#0a4b8f;">React Portal App ↗</a>
+  </div>
+</nav>
+
+<main>
+<header>
+<h1>Delivery Management System</h1>
+<p>इस मॉड्यूल का उद्देश्य योजना अंतर्गत चयनित किसानों को स्वीकृत सामग्री का वितरण सुनिश्चित करना तथा जिला स्तर से लेकर वेंडर एवं किसान तक संपूर्ण डिलीवरी प्रक्रिया को ऑनलाइन ट्रैक करना है।</p>
+</header>
+
+<div class="kpi-row">
+  <div class="kpi-card">
+    <div class="kpi-label">कुल चयनित कृषक</div>
+    <div class="kpi-value">42,850</div>
+    <div class="kpi-sub">52 जिलों में स्वीकृत</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">सत्यापित ऑर्डर</div>
+    <div class="kpi-value">38,420</div>
+    <div class="kpi-sub">MP Agro द्वारा गुणवत्ता सत्यापित</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">डिस्पैच सामग्री</div>
+    <div class="kpi-value">31,190</div>
+    <div class="kpi-sub">ट्रांजिट एवं ब्लॉक डिपो में उपलब्ध</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">सफल वितरण (OTP पुष्टि)</div>
+    <div class="kpi-value">27,640</div>
+    <div class="kpi-sub">88.6% संतुष्टि दर</div>
+  </div>
+</div>
+
+<h2>प्रस्तावित वर्कफ़्लो</h2>
+<p class="sub">ADH से किसान तक पूरी श्रृंखला।</p>
+<div class="flow" aria-label="वर्कफ़्लो">
+<span>ADH</span><i>›</i><span>MP Agro</span><i>›</i><span>Vendor</span><i>›</i><span>MP Agro सत्यापन</span><i>›</i><span>ADH</span><i>›</i><span>SDO</span><i>›</i><span class="end">किसान</span>
+</div>
+
+<h2>प्रक्रिया के चरण</h2>
+<p class="sub">ऑर्डर या सामग्री चुनें।</p>
+<div class="tabs" role="tablist">
+<button role="tab" id="t0" aria-selected="true" aria-controls="chain">Delivery Management</button>
+<button role="tab" id="t1" aria-selected="false" aria-controls="chain">Material Supply</button>
+</div>
+<ol class="chain" id="chain" role="tabpanel"></ol>
+
+<h2>आवश्यक फीचर्स</h2>
+<p class="sub">प्रस्तावित सिस्टम में शामिल होने वाले 10 फीचर।</p>
+<div class="tblwrap"><table>
+<thead><tr><th>क्र.</th><th>फीचर</th><th>विवरण</th><th>स्थिति</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Farmer Selection List</td><td>चयनित किसानों की सूची</td><td><span class="badge">Core</span></td></tr>
+<tr><td>2</td><td>Vendor Mapping</td><td>योजना एवं सामग्री के अनुसार वेंडर मैपिंग</td><td><span class="badge">Core</span></td></tr>
+<tr><td>3</td><td>Farmer-wise Order</td><td>किसानवार ऑर्डर जनरेशन</td><td><span class="badge">Core</span></td></tr>
+<tr><td>4</td><td>Order Verification</td><td>MP Agro द्वारा ऑर्डर सत्यापन</td><td><span class="badge">Core</span></td></tr>
+<tr><td>5</td><td>Material Dispatch</td><td>सामग्री डिस्पैच एंट्री</td><td><span class="badge">Active</span></td></tr>
+<tr><td>6</td><td>District-wise Tracking</td><td>जिलेवार सामग्री ट्रैकिंग</td><td><span class="badge">Active</span></td></tr>
+<tr><td>7</td><td>Block-wise Delivery</td><td>विकासखंड स्तर पर सामग्री प्राप्ति</td><td><span class="badge">Active</span></td></tr>
+<tr><td>8</td><td>Farmer Delivery</td><td>किसान को सामग्री वितरण</td><td><span class="badge">Core</span></td></tr>
+<tr><td>9</td><td>Delivery Acknowledgement</td><td>किसान से प्राप्ति की पुष्टि</td><td><span class="badge">Core</span></td></tr>
+<tr><td>10</td><td>MIS Dashboard</td><td>ऑर्डर एवं वितरण की रिपोर्ट</td><td><span class="badge">Planned</span></td></tr>
+</tbody></table></div>
+
+<section class="tip">
+<h2>महत्वपूर्ण सुझाव</h2>
+<p>इस मॉड्यूल में <b>Order Status</b> और <b>Material Delivery Status</b> अलग-अलग रखे जाने चाहिए, ताकि यह स्पष्ट रहे कि:</p>
+<div class="status">
+<div><b>Order Status</b><br>किसान का ऑर्डर स्वीकृत हुआ है</div>
+<div><b>Material Delivery Status</b><br>सामग्री वेंडर द्वारा भेजी गई है, MP Agro को प्राप्त हुई है या किसान को वितरित हो चुकी है</div>
+</div>
+<p>इससे संपूर्ण प्रक्रिया की पारदर्शिता एवं जवाबदेही सुनिश्चित होगी।</p>
+</section>
+</main>
+<script>
+var data=[
+[["जिला स्तर (ADH)","जिले में योजना अंतर्गत चयनित किसानों के आवेदनों की सूची तैयार की जाएगी।"],
+["MP Agro (State Level)","जिला स्तर से प्राप्त किसानों की सूची MP Agro को प्रेषित की जाएगी।"],
+["Vendor Level","MP Agro द्वारा किसानों की सूची वेंडर को उपलब्ध कराई जाएगी, जिसके आधार पर वेंडर सामग्री एवं ऑर्डर तैयार करेगा।"],
+["Vendor to MP Agro","वेंडर द्वारा किसानवार सामग्री एवं ऑर्डर की सूची MP Agro को प्रस्तुत की जाएगी।"],
+["MP Agro Verification","MP Agro द्वारा प्राप्त समस्त ऑर्डर का परीक्षण एवं सत्यापन किया जाएगा।"],
+["District Level (ADH)","सत्यापित ऑर्डर संबंधित जिले के ADH लॉगिन पर भेजा जाएगा।"],
+["Block Level (SDO)","ADH द्वारा ऑर्डर विकासखंड स्तर के SDO लॉगिन पर अग्रेषित किया जाएगा।"],
+["Material Distribution","SDO द्वारा संबंधित किसानों को स्वीकृत सामग्री का वितरण कराया जाएगा।"]],
+[["जिला स्तर","चयनित किसानों की सूची MP Agro को भेजी जाएगी।"],
+["MP Agro","किसानवार सूची संबंधित वेंडर को उपलब्ध कराई जाएगी।"],
+["वेंडर","सूची के अनुसार आवश्यक सामग्री तैयार की जाएगी।"],
+["वेंडर","समस्त सामग्री MP Agro को भेजी जाएगी।"],
+["MP Agro","प्राप्त सामग्री का सत्यापन एवं जिलेवार वर्गीकरण किया जाएगा।"],
+["MP Agro","सामग्री संबंधित ADH को उपलब्ध कराई जाएगी।"],
+["ADH","सामग्री संबंधित SDO तक पहुंचाई जाएगी।"],
+["SDO","किसानों को सामग्री वितरित की जाएगी तथा वितरण की जानकारी पोर्टल पर अपडेट की जाएगी।"]]];
+var chain=document.getElementById('chain'),tabs=document.querySelectorAll('[role=tab]');
+function show(i){
+tabs.forEach(function(t,j){t.setAttribute('aria-selected',i===j)});
+chain.setAttribute('aria-labelledby','t'+i);
+chain.innerHTML=data[i].map(function(s,k){return '<li data-n="'+(k+1)+'"><div class="step"><span class="who">'+s[0]+'</span>'+s[1]+'</div></li>'}).join('');
+}
+tabs.forEach(function(t,i){t.addEventListener('click',function(){show(i)})});
+show(0);
+</script>
+</body>
+</html>
