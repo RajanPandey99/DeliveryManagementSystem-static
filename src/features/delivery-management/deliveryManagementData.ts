@@ -36,6 +36,20 @@ export interface StatusGuideline {
   example: Text;
 }
 
+export interface MockFarmerOrder {
+  orderId: string;
+  farmerName: Text;
+  village: Text;
+  block: Text;
+  district: Text;
+  material: Text;
+  vendor: Text;
+  orderStatus: Text;
+  deliveryStatus: Text;
+  currentStep: number;
+  lastUpdated: string;
+}
+
 export const DELIVERY_HEADER = {
   title: bi('सामग्री वितरण प्रबंधन प्रणाली', 'Delivery Management System'),
   subtitle: bi(
@@ -382,5 +396,60 @@ export const KPI_SUMMARY = [
     value: '27,640',
     note: bi('88.6% संतुष्टि दर', '88.6% confirmed satisfaction'),
     tone: 'green' as const,
+  },
+];
+
+export const MOCK_ORDERS: MockFarmerOrder[] = [
+  {
+    orderId: 'MPFSTS-ORD-2026-1042',
+    farmerName: bi('रामेश्वर पाटीदार', 'Rameshwar Patidar'),
+    village: bi('ग्राम मेहतवाड़ा', 'Mehatwada Village'),
+    block: bi('आष्टा', 'Ashta'),
+    district: bi('सीहोर', 'Sehore'),
+    material: bi('ड्रिप सिंचाई प्रणाली (1.5 हेक्टेयर)', 'Drip Irrigation System (1.5 Ha)'),
+    vendor: bi('Jain Irrigation Systems Ltd.', 'Jain Irrigation Systems Ltd.'),
+    orderStatus: bi('स्वीकृत (Approved)', 'Approved'),
+    deliveryStatus: bi('SDO ब्लॉक डिपो में प्राप्त', 'Received at SDO Block Depot'),
+    currentStep: 7,
+    lastUpdated: '22-11-2026',
+  },
+  {
+    orderId: 'MPFSTS-ORD-2026-1088',
+    farmerName: bi('अनिता बाई', 'Anita Bai'),
+    village: bi('ग्राम रुपाखेड़ी', 'Rupakhedi Village'),
+    block: bi('तराना', 'Tarana'),
+    district: bi('उज्जैन', 'Ujjain'),
+    material: bi('शेडनेट हाउस 1000 वर्ग मी.', 'Shade Net House 1000 sq.m.'),
+    vendor: bi('Netafim India Pvt. Ltd.', 'Netafim India Pvt. Ltd.'),
+    orderStatus: bi('स्वीकृत (Approved)', 'Approved'),
+    deliveryStatus: bi('MP Agro गुणवत्ता सत्यापन जारी', 'Under MP Agro QC Verification'),
+    currentStep: 5,
+    lastUpdated: '21-11-2026',
+  },
+  {
+    orderId: 'MPFSTS-ORD-2026-0975',
+    farmerName: bi('देवेन्द्र शर्मा', 'Devendra Sharma'),
+    village: bi('ग्राम सांगाखेड़ा', 'Sangakheda Village'),
+    block: bi('बाबई (माखननगर)', 'Babai (Makhannagar)'),
+    district: bi('नर्मदापुरम', 'Narmadapuram'),
+    material: bi('पोर्टेबल स्प्रिंकलर सेट (2.0 हेक्टेयर)', 'Portable Sprinkler Set (2.0 Ha)'),
+    vendor: bi('Premier Irrigation Adritec', 'Premier Irrigation Adritec'),
+    orderStatus: bi('स्वीकृत (Approved)', 'Approved'),
+    deliveryStatus: bi('कृषक को वितरित (OTP सत्यापित)', 'Delivered to Farmer (OTP Verified)'),
+    currentStep: 8,
+    lastUpdated: '20-11-2026',
+  },
+  {
+    orderId: 'MPFSTS-ORD-2026-1120',
+    farmerName: bi('कमल सिंह भील', 'Kamal Singh Bhil'),
+    village: bi('ग्राम झिरी', 'Jhiri Village'),
+    block: bi('धरमपुरी', 'Dharampuri'),
+    district: bi('धार', 'Dhar'),
+    material: bi('माइक्रो स्प्रिंकलर सिस्टम', 'Micro Sprinkler System'),
+    vendor: bi('Captain Polyplast Ltd.', 'Captain Polyplast Ltd.'),
+    orderStatus: bi('स्वीकृत (Approved)', 'Approved'),
+    deliveryStatus: bi('वेंडर द्वारा सामग्री तैयार की जा रही है', 'Material being packed by Vendor'),
+    currentStep: 3,
+    lastUpdated: '23-11-2026',
   },
 ];
