@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import type { StageId, FarmerApplication } from './features/delivery-management/types';
-import { STAGE_CONFIGS, INITIAL_FARMERS } from './features/delivery-management/mockData';
+import type {
+  StageId,
+  FarmerApplication,
+  ReceivingStatus,
+} from './features/delivery-management/types';
+import {
+  STAGE_CONFIGS,
+  INITIAL_FARMERS,
+} from './features/delivery-management/mockData';
 import {
   Header,
   Sidebar,
@@ -8,6 +15,8 @@ import {
   StageView,
   FarmerDetailModal,
   EBillModal,
+  PaymentProofModal,
+  FarmerReceiptModal,
 } from './features/delivery-management/components';
 
 export const App: React.FC = () => {
@@ -15,63 +24,102 @@ export const App: React.FC = () => {
   const [farmers, setFarmers] = useState<FarmerApplication[]>(INITIAL_FARMERS);
   const [selectedFarmer, setSelectedFarmer] = useState<FarmerApplication | null>(null);
   const [eBillFarmer, setEBillFarmer] = useState<FarmerApplication | null>(null);
+  const [paymentProofFarmer, setPaymentProofFarmer] = useState<FarmerApplication | null>(null);
+  const [farmerReceiptFarmer, setFarmerReceiptFarmer] = useState<FarmerApplication | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [language, setLanguage] = useState<'hi' | 'en'>('hi');
 
-  const currentStageConfig = STAGE_CONFIGS.find((s) => s.id === activeStageId)!;
+  const currentStageConfig =
+    STAGE_CONFIGS.find((s) => s.id === activeStageId) || STAGE_CONFIGS[0];
 
-  // Single Farmer Advance
-  const handleAdvanceFarmer = (farmerId: string, extraData?: Partial<FarmerApplication>) => {
+  const getCurrentLoginName = () => {
+    if (activeStageId.startsWith('stage-')) {
+      return language === 'hi'
+        ? currentStageConfig.loginNameHi
+        : currentStageConfig.loginNameEn;
+    }
+    return language === 'hi' ? 'प्रशासनिक लॉगिन' : 'Admin Login';
+  };
+
+  // Advance single farmer through the 10-step lifecycle
+  const handleAdvanceFarmer = (
+    farmerId: string,
+    extraData?: Partial<FarmerApplication>
+  ) => {
     handleAdvanceMultipleFarmers([farmerId], extraData);
   };
 
-  // Multiple Farmers Advance at once (Batch Action)
-  const handleAdvanceMultipleFarmers = (farmerIds: string[], extraData?: Partial<FarmerApplication>) => {
+  // Advance multiple farmers at once
+  const handleAdvanceMultipleFarmers = (
+    farmerIds: string[],
+    extraData?: Partial<FarmerApplication>
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+
     setFarmers((prev) =>
       prev.map((f) => {
-        if (farmerIds.includes(f.id) && f.currentStage < 7) {
-          const nextStage = f.currentStage + 1;
-          const today = new Date().toISOString().split('T')[0];
+        if (!farmerIds.includes(f.id)) return f;
 
+        if (f.currentStage < 9) {
+          const nextStage = f.currentStage + 1;
           let stageUpdates: Partial<FarmerApplication> = {};
 
           if (nextStage === 2) {
             stageUpdates = {
-              adhChecked: true,
-              adhReviewedDate: today,
+              componentForwarded: true,
+              componentForwardedDate: today,
             };
           } else if (nextStage === 3) {
+            const vName = extraData?.vendorName || f.vendorName;
             stageUpdates = {
               vendorAssigned: true,
-              vendorName: extraData?.vendorName || f.vendorName || 'Netafim Irrigation India Pvt Ltd',
-              assignedVendors: extraData?.assignedVendors || (extraData?.vendorName ? [extraData.vendorName] : [f.vendorName]),
+              vendorName: vName,
+              assignedVendors: [vName],
               workOrderDate: today,
+              packed: true,
             };
           } else if (nextStage === 4) {
             stageUpdates = {
-              packed: true,
-              eBillGenerated: true,
+              dispatched: true,
               dispatchDate: today,
-              mpAgroStatus: 'Pending',
+              dispatchVehicleNo: 'MP-04-HE-8921',
+              eBillGenerated: true,
+              adhStatus: 'Pending',
             };
           } else if (nextStage === 5) {
             stageUpdates = {
-              mpAgroStatus: 'Received',
-              mpAgroReceivedDate: today,
-              adhStatus: 'Pending',
+              adhStatus: 'Received',
+              adhReceivedDate: today,
+              sdoStatus: 'Pending',
             };
           } else if (nextStage === 6) {
             stageUpdates = {
-              adhStatus: 'Received',
-              adhReceivedDate: today,
-              forwardedToBlock: true,
-              blockDispatchDate: today,
-              sdhoVerified: false,
+              sdoStatus: 'Received',
+              sdoReceivedDate: today,
             };
           } else if (nextStage === 7) {
             stageUpdates = {
-              sdhoVerified: true,
-              sdhoVerificationDate: today,
+              farmerSharePaid: true,
+              farmerSharePaymentDate: today,
+              farmerShareTxnId: `PFMS-2026-${Math.floor(100000 + Math.random() * 900000)}`,
+              farmerShareReceiptUploaded: true,
+              farmerShareReceiptNo: `REC-FS-${Math.floor(1000 + Math.random() * 9000)}`,
+            };
+          } else if (nextStage === 8) {
+            stageUpdates = {
+              delivered: true,
+              deliveredDate: today,
+              distributionEntryDone: true,
+              otpVerified: true,
+              otpTransactionId: `OTP-${Math.floor(100000 + Math.random() * 900000)}`,
+              acknowledgementNo: `ACK-MPFSTS-${f.id}`,
+            };
+          } else if (nextStage === 9) {
+            stageUpdates = {
+              billUploaded: true,
+              billNo: `INV-${f.id}-2026`,
+              billDate: today,
+              billAmount: f.subsidyAmount,
             };
           }
 
@@ -81,44 +129,50 @@ export const App: React.FC = () => {
             ...(extraData || {}),
             currentStage: nextStage,
           };
-        } else if (farmerIds.includes(f.id) && f.currentStage === 7) {
-          // Final Delivery completion
+        } else if (f.currentStage === 9) {
           return {
             ...f,
-            delivered: true,
-            deliveredDate: new Date().toISOString().split('T')[0],
-            otpVerified: true,
-            otpTransactionId: `OTP-${Math.floor(100000 + Math.random() * 900000)}`,
-            acknowledgementNo: `ACK-MPFSTS-${f.id}`,
+            billVerified: true,
+            billVerificationDate: today,
+            vendorPaid: true,
+            vendorPaymentDate: today,
+            vendorPaymentTxnId: `UTR-SBIN-${Math.floor(1000000 + Math.random() * 9000000)}`,
+            vendorPaymentProofUploaded: true,
+            vendorPaymentProofReceiptNo: `PAY-PROOF-${f.id}`,
+            processCompleted: true,
             ...(extraData || {}),
           };
         }
+
         return f;
       })
     );
   };
 
   // Toggle Received vs Pending status for single farmer
-  const handleToggleReceivingStatus = (farmerId: string, field: 'mpAgroStatus' | 'adhStatus') => {
+  const handleToggleReceivingStatus = (
+    farmerId: string,
+    field: 'adhStatus' | 'sdoStatus'
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
     setFarmers((prev) =>
       prev.map((f) => {
         if (f.id === farmerId) {
           const currentVal = f[field];
-          const nextVal = currentVal === 'Received' ? 'Pending' : 'Received';
-          const today = new Date().toISOString().split('T')[0];
+          const nextVal: ReceivingStatus =
+            currentVal === 'Received' ? 'Pending' : 'Received';
 
-          if (field === 'mpAgroStatus') {
-            return {
-              ...f,
-              mpAgroStatus: nextVal,
-              mpAgroReceivedDate: nextVal === 'Received' ? today : undefined,
-              mpAgroRemarks: nextVal === 'Received' ? 'MP Agro केंद्रीय गोदाम पर आमद सत्यापित।' : 'गोदाम आमद लंबित',
-            };
-          } else {
+          if (field === 'adhStatus') {
             return {
               ...f,
               adhStatus: nextVal,
               adhReceivedDate: nextVal === 'Received' ? today : undefined,
+            };
+          } else {
+            return {
+              ...f,
+              sdoStatus: nextVal,
+              sdoReceivedDate: nextVal === 'Received' ? today : undefined,
             };
           }
         }
@@ -130,25 +184,24 @@ export const App: React.FC = () => {
   // Batch toggle receiving status for multiple farmers
   const handleBatchToggleReceivingStatus = (
     farmerIds: string[],
-    field: 'mpAgroStatus' | 'adhStatus',
-    status: 'Received' | 'Pending'
+    field: 'adhStatus' | 'sdoStatus',
+    status: ReceivingStatus
   ) => {
     const today = new Date().toISOString().split('T')[0];
     setFarmers((prev) =>
       prev.map((f) => {
         if (farmerIds.includes(f.id)) {
-          if (field === 'mpAgroStatus') {
-            return {
-              ...f,
-              mpAgroStatus: status,
-              mpAgroReceivedDate: status === 'Received' ? today : undefined,
-              mpAgroRemarks: status === 'Received' ? 'MP Agro केंद्रीय गोदाम पर आमद सत्यापित।' : 'गोदाम आमद लंबित',
-            };
-          } else {
+          if (field === 'adhStatus') {
             return {
               ...f,
               adhStatus: status,
               adhReceivedDate: status === 'Received' ? today : undefined,
+            };
+          } else {
+            return {
+              ...f,
+              sdoStatus: status,
+              sdoReceivedDate: status === 'Received' ? today : undefined,
             };
           }
         }
@@ -162,13 +215,13 @@ export const App: React.FC = () => {
     alert(
       language === 'hi'
         ? 'प्रोटोटाइप डेटा प्रारंभिक स्थिति में रीसेट कर दिया गया है।'
-        : 'Prototype mock data has been reset to initial state.'
+        : 'Prototype data has been reset to initial state.'
     );
   };
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#f4f7f4] text-slate-900 flex flex-col font-sans antialiased">
-      {/* Component 1: Top Navigation Header */}
+      {/* Top Navigation Header */}
       <Header
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -176,11 +229,12 @@ export const App: React.FC = () => {
         onToggleLanguage={() => setLanguage(language === 'hi' ? 'en' : 'hi')}
         onResetData={handleResetData}
         onPrint={() => window.print()}
+        currentLoginName={getCurrentLoginName()}
       />
 
-      {/* Main Layout: Fixed Non-Scrollable Sidebar + Scrollable Workspace */}
+      {/* Main Layout: Fixed Sidebar + Main Scrollable Area */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Component 2: Non-Scrollable Sidebar */}
+        {/* Left Navigation Sidebar */}
         <Sidebar
           activeStageId={activeStageId}
           onSelectStage={(id) => setActiveStageId(id)}
@@ -189,7 +243,7 @@ export const App: React.FC = () => {
           isOpen={isSidebarOpen}
         />
 
-        {/* Component 3: Main Workspace Content */}
+        {/* Main Content Workspace */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="max-w-[1400px] mx-auto">
             {activeStageId === 'home' ? (
@@ -197,7 +251,6 @@ export const App: React.FC = () => {
                 farmers={farmers}
                 onSelectStage={(id) => setActiveStageId(id)}
                 onViewFarmer={(f) => setSelectedFarmer(f)}
-                onViewEBill={(f) => setEBillFarmer(f)}
                 language={language}
               />
             ) : (
@@ -206,6 +259,8 @@ export const App: React.FC = () => {
                 farmers={farmers}
                 onViewFarmer={(f) => setSelectedFarmer(f)}
                 onViewEBill={(f) => setEBillFarmer(f)}
+                onViewPaymentProof={(f) => setPaymentProofFarmer(f)}
+                onViewFarmerReceipt={(f) => setFarmerReceiptFarmer(f)}
                 onAdvanceFarmer={handleAdvanceFarmer}
                 onAdvanceMultipleFarmers={handleAdvanceMultipleFarmers}
                 onToggleReceivingStatus={handleToggleReceivingStatus}
@@ -217,7 +272,7 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Component 4: Farmer Full Detail Inspection Modal */}
+      {/* Farmer Full Detail Inspection Modal */}
       <FarmerDetailModal
         farmer={selectedFarmer}
         onClose={() => setSelectedFarmer(null)}
@@ -225,13 +280,35 @@ export const App: React.FC = () => {
           setSelectedFarmer(null);
           setEBillFarmer(f);
         }}
+        onViewPaymentProof={(f) => {
+          setSelectedFarmer(null);
+          setPaymentProofFarmer(f);
+        }}
+        onViewFarmerReceipt={(f) => {
+          setSelectedFarmer(null);
+          setFarmerReceiptFarmer(f);
+        }}
         language={language}
       />
 
-      {/* Component 5: Official e-Bill & Delivery Challan Modal */}
+      {/* Official e-Bill & Delivery Challan Modal */}
       <EBillModal
         farmer={eBillFarmer}
         onClose={() => setEBillFarmer(null)}
+        language={language}
+      />
+
+      {/* Payment Proof & Voucher Modal */}
+      <PaymentProofModal
+        farmer={paymentProofFarmer}
+        onClose={() => setPaymentProofFarmer(null)}
+        language={language}
+      />
+
+      {/* Farmer Share Payment Receipt Modal */}
+      <FarmerReceiptModal
+        farmer={farmerReceiptFarmer}
+        onClose={() => setFarmerReceiptFarmer(null)}
         language={language}
       />
     </div>

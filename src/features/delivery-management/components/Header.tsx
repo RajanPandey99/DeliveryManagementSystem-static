@@ -8,6 +8,7 @@ interface HeaderProps {
   onToggleLanguage: () => void;
   onResetData: () => void;
   onPrint: () => void;
+  currentLoginName?: string;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -17,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLanguage,
   onResetData,
   onPrint,
+  currentLoginName,
 }) => {
   return (
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs px-4 sm:px-6 py-2.5 flex items-center justify-between h-[57px]">
@@ -25,7 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
           type="button"
           onClick={onToggleSidebar}
           className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-700 transition cursor-pointer lg:hidden"
-          aria-label="Toggle Navigation Sidebar"
+          aria-label="Toggle Sidebar"
         >
           {isSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
@@ -35,41 +37,43 @@ export const Header: React.FC<HeaderProps> = ({
             MP
           </div>
           <div className="leading-tight">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm sm:text-base font-black text-slate-900 m-0 leading-tight">
-                {language === 'hi'
-                  ? 'सामग्री वितरण प्रबंधन प्रणाली (DMS)'
-                  : 'Delivery Management System (DMS)'}
-              </h1>
-              <span className="hidden sm:inline-block text-[10px] font-black px-2 py-0.2 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                PROTOTYPE
-              </span>
-            </div>
-            <p className="text-[10.5px] text-slate-500 font-semibold m-0 leading-tight">
+            <h1 className="text-sm sm:text-base font-black text-slate-900 m-0 leading-tight">
               {language === 'hi'
-                ? 'उद्यानिकी एवं खाद्य प्रसंस्करण विभाग, मध्य प्रदेश शासन (MPFSTS)'
-                : 'Dept. of Horticulture & Food Processing, Govt. of MP (MPFSTS)'}
+                ? 'सामग्री वितरण प्रबंधन प्रणाली'
+                : 'Delivery Management System'}
+            </h1>
+            <p className="text-[10px] sm:text-[10.5px] text-slate-500 font-semibold m-0 leading-tight">
+              {language === 'hi'
+                ? 'उद्यानिकी एवं खाद्य प्रसंस्करण विभाग, मध्य प्रदेश'
+                : 'Dept. of Horticulture & Food Processing, MP'}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Right Utility Buttons */}
+      {/* Right Side: Current Active Login Pill + Action Buttons */}
       <div className="flex items-center gap-2 sm:gap-2.5">
+        {currentLoginName && (
+          <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900 text-white text-xs font-black shadow-xs">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>{currentLoginName}</span>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onResetData}
-          title={language === 'hi' ? 'डेमो डेटा रीसेट करें' : 'Reset Mock Demo'}
+          title={language === 'hi' ? 'डेटा रीसेट करें' : 'Reset Data'}
           className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>{language === 'hi' ? 'रीसेट डेटा' : 'Reset'}</span>
+          <span>{language === 'hi' ? 'रीसेट' : 'Reset'}</span>
         </button>
 
         <button
           type="button"
           onClick={onPrint}
-          title={language === 'hi' ? 'प्रिंट करें' : 'Print View'}
+          title={language === 'hi' ? 'प्रिंट करें' : 'Print'}
           className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
         >
           <Printer className="w-3.5 h-3.5" />

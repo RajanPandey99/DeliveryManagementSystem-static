@@ -1,6 +1,14 @@
 export { Sidebar } from './Sidebar';
 export { Header } from './Header';
 export { EBillModal } from './EBillModal';
+export { PaymentProofModal } from './PaymentProofModal';
+export { FarmerReceiptModal } from './FarmerReceiptModal';
+export { KrishakPaymentQRModal } from './KrishakPaymentQRModal';
+export { VendorPaymentQRModal } from './VendorPaymentQRModal';
+export { VendorBillModal } from './VendorBillModal';
+export { ReportsView } from './ReportsView';
+export { WorkflowDiagramView } from './WorkflowDiagramView';
+export { RolePortalView } from './RolePortalView';
 export { HomeDashboard } from '../HomeDashboard';
 export { StageView } from '../StageView';
 export { FarmerDetailModal } from '../FarmerDetailModal';

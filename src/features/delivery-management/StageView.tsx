@@ -1,1015 +1,2697 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from "react";
 import {
   CheckCircle2,
   Search,
-  ShieldCheck,
-  X,
-  FileText,
-  ArrowRight,
   Building2,
-  Filter,
-  CheckCheck,
-} from 'lucide-react';
-import type { FarmerApplication, StageConfig } from './types';
+  Check,
+  ArrowRight,
+  Send,
+  ChevronDown,
+  QrCode,
+  UploadCloud,
+  Save,
+  FileText,
+  Receipt,
+  Eye,
+  Package,
+} from "lucide-react";
+import type { FarmerApplication, StageConfig, ReceivingStatus } from "./types";
+import { FarmerReceiptModal } from "./components/FarmerReceiptModal";
+import { KrishakPaymentQRModal } from "./components/KrishakPaymentQRModal";
+import { VendorPaymentQRModal } from "./components/VendorPaymentQRModal";
+import { VendorBillModal } from "./components/VendorBillModal";
 
 interface StageViewProps {
   stage: StageConfig;
   farmers: FarmerApplication[];
-  onViewFarmer: (farmer: FarmerApplication) => void;
+  onViewFarmer?: (farmer: FarmerApplication) => void;
   onViewEBill: (farmer: FarmerApplication) => void;
-  onAdvanceFarmer: (farmerId: string, extraData?: Partial<FarmerApplication>) => void;
-  onAdvanceMultipleFarmers: (farmerIds: string[], extraData?: Partial<FarmerApplication>) => void;
-  onToggleReceivingStatus?: (farmerId: string, field: 'mpAgroStatus' | 'adhStatus') => void;
-  onBatchToggleReceivingStatus?: (farmerIds: string[], field: 'mpAgroStatus' | 'adhStatus', status: 'Received' | 'Pending') => void;
-  language: 'hi' | 'en';
+  onViewPaymentProof?: (farmer: FarmerApplication) => void;
+  onViewFarmerReceipt?: (farmer: FarmerApplication) => void;
+  onAdvanceFarmer: (
+    farmerId: string,
+    extraData?: Partial<FarmerApplication>,
+  ) => void;
+  onAdvanceMultipleFarmers: (
+    farmerIds: string[],
+    extraData?: Partial<FarmerApplication>,
+  ) => void;
+  onToggleReceivingStatus?: (
+    farmerId: string,
+    field: "adhStatus" | "sdoStatus",
+  ) => void;
+  onBatchToggleReceivingStatus?: (
+    farmerIds: string[],
+    field: "adhStatus" | "sdoStatus",
+    status: ReceivingStatus,
+  ) => void;
+  language: "hi" | "en";
 }
 
 const EMPANELLED_VENDORS = [
-  'Netafim Irrigation India Pvt Ltd',
-  'Jain Irrigation Systems Ltd',
-  'Finolex Plasson Industries Pvt Ltd',
-  'EPC Mahindra Agrotech Ltd',
-  'MP State Agro Industries Development Corp',
+  "Netafim Irrigation India Pvt Ltd",
+  "Jain Irrigation Systems Ltd",
+  "Finolex Plasson Industries Pvt Ltd",
+  "EPC Mahindra Agrotech Ltd",
+  "MP State Agro Industries Development Corp",
 ];
+
+interface VendorGroupRow {
+  groupKey: string;
+  farmerIds: string[];
+  scheme: string;
+  subScheme: string;
+  district: string;
+  block: string;
+  farmerCount: number;
+  itemType: string;
+  totalAmount: string;
+  farmers: FarmerApplication[];
+  adhStatus: ReceivingStatus;
+  sdoStatus: ReceivingStatus;
+}
 
 export const StageView: React.FC<StageViewProps> = ({
   stage,
   farmers,
-  onViewFarmer,
-  onViewEBill,
+  onViewEBill: _onViewEBill,
+  onViewPaymentProof,
+  onViewFarmerReceipt,
   onAdvanceFarmer,
   onAdvanceMultipleFarmers,
   onToggleReceivingStatus,
   onBatchToggleReceivingStatus,
   language,
 }) => {
-  const [search, setSearch] = useState('');
-  
-  // ADH Scheme, Sub-scheme, Scheme-Type, and Block selection filters
-  const [schemeFilter, setSchemeFilter] = useState<string>('All');
-  const [subSchemeFilter, setSubSchemeFilter] = useState<string>('All');
-  const [schemeTypeFilter, setSchemeTypeFilter] = useState<string>('All');
-  const [blockFilter, setBlockFilter] = useState<string>('All');
+  const [search, setSearch] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("All");
+  const [blockFilter, setBlockFilter] = useState("All");
+  const [schemeFilter, setSchemeFilter] = useState("All");
+  const [subSchemeFilter, setSubSchemeFilter] = useState("All");
+  const [schemeTypeFilter, setSchemeTypeFilter] = useState("All");
 
-  // Receiving status filter for Stage 4 & 5
-  const [receivingFilter, setReceivingFilter] = useState<'All' | 'Received' | 'Pending'>('All');
-
-  // Multi-selection checkboxes
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-
-  // MP Agro Multi-Vendor Selection (Stage 2)
-  const [selectedMpAgroVendors, setSelectedMpAgroVendors] = useState<string[]>([
-    'Netafim Irrigation India Pvt Ltd',
-  ]);
-
-  // Per-row vendor for Stage 2 fallback
-  const [rowVendors, setRowVendors] = useState<Record<string, string>>({});
-
+  const [selectedVendors, setSelectedVendors] = useState<string[]>([]);
+  const [isVendorDropdownOpen, setIsVendorDropdownOpen] = useState(false);
+  const [showDispatched, setShowDispatched] = useState(false);
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
-  // Distinct Filter Option Sets
-  const allSchemes = ['All', ...Array.from(new Set(farmers.map((f) => f.scheme))).sort()];
-  const allSubSchemes = ['All', ...Array.from(new Set(farmers.map((f) => f.subScheme))).sort()];
-  const allSchemeTypes = ['All', ...Array.from(new Set(farmers.map((f) => f.schemeType))).sort()];
-  const allBlocks = ['All', ...Array.from(new Set(farmers.map((f) => f.block))).sort()];
+  // Stage Flags
+  const isStage1 = stage.stageNumber === 1; // 1. ADH Login (Component list to MP Agro)
+  const isStage2 = stage.stageNumber === 2; // 2. MP Agro Login (Vendor selection)
+  const isStage3 = stage.stageNumber === 3; // 3. Vendor Login (Material Dispatch)
+  const isStage4 = stage.stageNumber === 4; // 4. ADH Login (Material Receiving Acceptance)
+  const isStage5 = stage.stageNumber === 5; // 5. SDO Login (Material Receiving Acceptance)
+  const isStage6 = stage.stageNumber === 6; // 6. Krishak Login (Farmer Share Payment & Receipt Upload)
+  const isStage7 = stage.stageNumber === 7; // 7. SDO Login (Material Distribution to Farmers)
+  const isStage8 = stage.stageNumber === 8; // 8. Vendor Login (Material Tax Bill Upload)
+  const isStage9 = stage.stageNumber === 9; // 9. MP Agro Login (Vendor Payment Settlement)
 
-  // Filter farmers currently at this stage
-  const stageFarmers = farmers.filter((f) => f.currentStage === stage.stageNumber);
+  // Krishak Stage 6 state
+  const [qrFarmer, setQrFarmer] = useState<FarmerApplication | null>(null);
+  const [previewReceiptFarmer, setPreviewReceiptFarmer] =
+    useState<FarmerApplication | null>(null);
+  const [krishakRowState, setKrishakRowState] = useState<
+    Record<
+      string,
+      {
+        isPaid: boolean;
+        txnId?: string;
+        receiptFileName?: string;
+        receiptUrl?: string;
+      }
+    >
+  >({});
 
-  // Filter by Scheme, SubScheme, SchemeType, Block, Receiving Status and Search
-  const filtered = stageFarmers.filter((f) => {
-    const matchesScheme = schemeFilter === 'All' || f.scheme === schemeFilter;
-    const matchesSubScheme = subSchemeFilter === 'All' || f.subScheme === subSchemeFilter;
-    const matchesSchemeType = schemeTypeFilter === 'All' || f.schemeType === schemeTypeFilter;
-    const matchesBlock = blockFilter === 'All' || f.block === blockFilter;
+  // Stage 8 Vendor Bill Modal states
+  const [billFarmer, setBillFarmer] = useState<FarmerApplication | null>(null);
+  const [billModalMode, setBillModalMode] = useState<"upload" | "view">("upload");
 
-    let matchesReceiving = true;
-    if (stage.stageNumber === 4 && receivingFilter !== 'All') {
-      matchesReceiving = f.mpAgroStatus === receivingFilter;
-    } else if (stage.stageNumber === 5 && receivingFilter !== 'All') {
-      matchesReceiving = f.adhStatus === receivingFilter;
+  // Stage 9 Vendor Payment QR Modal state
+  const [vendorQrFarmer, setVendorQrFarmer] = useState<FarmerApplication | null>(null);
+
+  // Stages 3 (Vendor), 4 (ADH Inward), and 5 (SDO Inward) show the exact same grouped material consignment details
+  const isGroupedConsignmentStage = isStage3 || isStage4 || isStage5;
+
+  // Dispatched / Forwarded items definition per stage
+  const dispatchedFarmers = useMemo(() => {
+    if (isStage1) {
+      return farmers.filter((f) => f.componentForwarded || f.currentStage > 1);
     }
+    if (isStage2) {
+      return farmers.filter((f) => f.vendorAssigned || f.currentStage > 2);
+    }
+    if (isStage3) {
+      return farmers.filter((f) => f.dispatched || f.currentStage > 3);
+    }
+    if (isStage4) {
+      return farmers.filter(
+        (f) => f.adhStatus === "Received" || f.currentStage > 4,
+      );
+    }
+    if (isStage5) {
+      return farmers.filter(
+        (f) => f.sdoStatus === "Received" || f.currentStage > 5,
+      );
+    }
+    if (isStage6) {
+      return farmers.filter(
+        (f) =>
+          f.farmerShareReceiptUploaded ||
+          f.farmerSharePaid ||
+          f.currentStage > 6,
+      );
+    }
+    if (isStage7) {
+      return farmers.filter(
+        (f) =>
+          (f.delivered || f.distributionEntryDone || f.currentStage > 7) &&
+          (f.farmerSharePaid || f.farmerShareReceiptUploaded),
+      );
+    }
+    if (isStage8) {
+      return farmers.filter((f) => f.billUploaded || f.currentStage > 8);
+    }
+    return [];
+  }, [
+    farmers,
+    isStage1,
+    isStage2,
+    isStage3,
+    isStage4,
+    isStage5,
+    isStage6,
+    isStage7,
+    isStage8,
+  ]);
 
-    const matchesSearch =
-      f.id.toLowerCase().includes(search.toLowerCase()) ||
-      f.farmerName.toLowerCase().includes(search.toLowerCase()) ||
-      f.farmerNameHi.includes(search) ||
-      f.block.toLowerCase().includes(search.toLowerCase()) ||
-      f.scheme.toLowerCase().includes(search.toLowerCase()) ||
-      f.subScheme.toLowerCase().includes(search.toLowerCase()) ||
-      f.schemeType.toLowerCase().includes(search.toLowerCase());
+  const stageFarmers = useMemo(() => {
+    if (isStage7) {
+      // In stage 7, SDO will be able to see those farmers who have paid the farmer shares
+      return farmers.filter(
+        (f) =>
+          f.currentStage === 7 &&
+          (f.farmerSharePaid || f.farmerShareReceiptUploaded) &&
+          !f.delivered,
+      );
+    }
+    return farmers.filter((f) => f.currentStage === stage.stageNumber);
+  }, [farmers, stage.stageNumber, isStage7]);
 
-    return (
-      matchesScheme &&
-      matchesSubScheme &&
-      matchesSchemeType &&
-      matchesBlock &&
-      matchesReceiving &&
-      matchesSearch
+  // SDO Stage 7 inventory & available quantity calculations
+  const sdoDistributedFarmers = useMemo(() => {
+    return farmers.filter(
+      (f) =>
+        (f.delivered || f.distributionEntryDone || f.currentStage > 7) &&
+        (f.farmerSharePaid || f.farmerShareReceiptUploaded),
     );
-  });
+  }, [farmers]);
 
-  // Checkbox Selection Helpers
-  const isAllSelected = filtered.length > 0 && filtered.every((f) => selectedIds.includes(f.id));
+  // Initial SDO inward stock received in Stage 5 from consignments (15 sets in block godown)
+  const sdoTotalInwardStock = 15;
+  const sdoDistributedCount = sdoDistributedFarmers.length;
+  const sdoAvailableQuantity = Math.max(
+    0,
+    sdoTotalInwardStock - sdoDistributedCount,
+  );
+
+  // Item-wise stock breakdown for SDO
+  const sdoItemStockBreakdown = useMemo(() => {
+    const items = [
+      {
+        nameHi: "मिनी स्प्रिंकलर सेट",
+        nameEn: "Mini Sprinkler Sets",
+        key: "मिनी स्प्रिंकलर",
+        total: 6,
+      },
+      {
+        nameHi: "ड्रिप सिंचाई सेट",
+        nameEn: "Drip Irrigation Sets",
+        key: "ड्रिप",
+        total: 5,
+      },
+      {
+        nameHi: "पोर्टेबल स्प्रिंकलर",
+        nameEn: "Portable Sprinkler Sets",
+        key: "पोर्टेबल",
+        total: 4,
+      },
+    ];
+
+    return items.map((it) => {
+      const dist = sdoDistributedFarmers.filter(
+        (f) =>
+          (f.subScheme || "").includes(it.key) ||
+          (f.scheme || "").includes(it.key),
+      ).length;
+      const avail = Math.max(0, it.total - dist);
+      return {
+        ...it,
+        dist,
+        avail,
+      };
+    });
+  }, [sdoDistributedFarmers]);
+
+  // Unique filter lists
+  const districts = useMemo(() => {
+    return [
+      "All",
+      ...Array.from(new Set(farmers.map((f) => f.district)))
+        .filter(Boolean)
+        .sort(),
+    ];
+  }, [farmers]);
+
+  const blocks = useMemo(() => {
+    return [
+      "All",
+      ...Array.from(new Set(farmers.map((f) => f.block)))
+        .filter(Boolean)
+        .sort(),
+    ];
+  }, [farmers]);
+
+  const schemes = useMemo(() => {
+    return [
+      "All",
+      ...Array.from(new Set(farmers.map((f) => f.scheme)))
+        .filter(Boolean)
+        .sort(),
+    ];
+  }, [farmers]);
+
+  const subSchemes = useMemo(() => {
+    const base =
+      schemeFilter === "All"
+        ? farmers
+        : farmers.filter((f) => f.scheme === schemeFilter);
+    return [
+      "All",
+      ...Array.from(new Set(base.map((f) => f.subScheme)))
+        .filter(Boolean)
+        .sort(),
+    ];
+  }, [farmers, schemeFilter]);
+
+  const schemeTypes = useMemo(() => {
+    return [
+      "All",
+      ...Array.from(new Set(farmers.map((f) => f.schemeType)))
+        .filter(Boolean)
+        .sort(),
+    ];
+  }, [farmers]);
+
+  // Active individual list (Stages 1, 2, 6, 7, 8, 9)
+  const activeFarmersList =
+    (isStage1 || isStage2 || isStage6 || isStage7) && showDispatched
+      ? dispatchedFarmers
+      : stageFarmers;
+
+  const filteredFarmers = useMemo(() => {
+    return activeFarmersList.filter((f) => {
+      const matchesDistrict = isStage2
+        ? districtFilter === "All" || f.district === districtFilter
+        : true;
+
+      const matchesBlock = isStage1
+        ? blockFilter === "All" || f.block === blockFilter
+        : true;
+
+      const matchesScheme =
+        isStage1 || isStage2
+          ? schemeFilter === "All" || f.scheme === schemeFilter
+          : true;
+
+      const matchesSubScheme =
+        isStage1 || isStage2
+          ? subSchemeFilter === "All" || f.subScheme === subSchemeFilter
+          : true;
+
+      const matchesSchemeType =
+        isStage1 || isStage2
+          ? schemeTypeFilter === "All" || f.schemeType === schemeTypeFilter
+          : true;
+
+      const matchesSearch =
+        !search ||
+        f.id.toLowerCase().includes(search.toLowerCase()) ||
+        f.farmerName.toLowerCase().includes(search.toLowerCase()) ||
+        f.farmerNameHi.includes(search) ||
+        f.block.toLowerCase().includes(search.toLowerCase()) ||
+        f.district.toLowerCase().includes(search.toLowerCase()) ||
+        f.scheme.toLowerCase().includes(search.toLowerCase()) ||
+        f.subScheme.toLowerCase().includes(search.toLowerCase()) ||
+        f.schemeType.toLowerCase().includes(search.toLowerCase());
+
+      return (
+        matchesDistrict &&
+        matchesBlock &&
+        matchesScheme &&
+        matchesSubScheme &&
+        matchesSchemeType &&
+        matchesSearch
+      );
+    });
+  }, [
+    activeFarmersList,
+    isStage1,
+    isStage2,
+    districtFilter,
+    blockFilter,
+    schemeFilter,
+    subSchemeFilter,
+    schemeTypeFilter,
+    search,
+  ]);
+
+  // Grouped Consignments List (Stages 3 Vendor, 4 ADH Inward, 5 SDO Inward)
+  const consignmentSourceList = showDispatched
+    ? dispatchedFarmers
+    : stageFarmers;
+
+  const consignmentFilteredFarmers = useMemo(() => {
+    return consignmentSourceList.filter((f) => {
+      // ADH & SDO block filter
+      const matchesBlock =
+        isStage4 || isStage5
+          ? blockFilter === "All" || f.block === blockFilter
+          : true;
+
+      const matchesScheme = schemeFilter === "All" || f.scheme === schemeFilter;
+      const matchesSubScheme =
+        subSchemeFilter === "All" || f.subScheme === subSchemeFilter;
+      const matchesSchemeType =
+        schemeTypeFilter === "All" || f.schemeType === schemeTypeFilter;
+      const matchesSearch =
+        !search ||
+        f.id.toLowerCase().includes(search.toLowerCase()) ||
+        f.farmerName.toLowerCase().includes(search.toLowerCase()) ||
+        f.farmerNameHi.includes(search) ||
+        f.block.toLowerCase().includes(search.toLowerCase()) ||
+        f.district.toLowerCase().includes(search.toLowerCase()) ||
+        f.scheme.toLowerCase().includes(search.toLowerCase()) ||
+        f.subScheme.toLowerCase().includes(search.toLowerCase()) ||
+        f.schemeType.toLowerCase().includes(search.toLowerCase());
+
+      return (
+        matchesBlock &&
+        matchesScheme &&
+        matchesSubScheme &&
+        matchesSchemeType &&
+        matchesSearch
+      );
+    });
+  }, [
+    consignmentSourceList,
+    isStage4,
+    isStage5,
+    blockFilter,
+    schemeFilter,
+    subSchemeFilter,
+    schemeTypeFilter,
+    search,
+  ]);
+
+  const vendorGroupRows: VendorGroupRow[] = useMemo(() => {
+    const groups: { [key: string]: VendorGroupRow } = {};
+
+    consignmentFilteredFarmers.forEach((f) => {
+      const key = `${f.scheme}__${f.subScheme}__${f.district}__${f.block}__${f.schemeType}`;
+      if (!groups[key]) {
+        groups[key] = {
+          groupKey: key,
+          farmerIds: [],
+          scheme: f.scheme,
+          subScheme: f.subScheme,
+          district: f.district,
+          block: f.block,
+          farmerCount: 0,
+          itemType: f.schemeType,
+          totalAmount: "",
+          farmers: [],
+          adhStatus: "Pending",
+          sdoStatus: "Pending",
+        };
+      }
+      groups[key].farmerIds.push(f.id);
+      groups[key].farmerCount += 1;
+    });
+
+    return Object.values(groups).map((grp) => {
+      const matching = consignmentFilteredFarmers.filter((f) =>
+        grp.farmerIds.includes(f.id),
+      );
+      let totalAmt = "";
+      if (matching.length === 1) {
+        totalAmt = matching[0].weightOrQuantity;
+      } else {
+        totalAmt = `${matching.length} Units / ${matching.map((f) => f.weightOrQuantity).join(", ")}`;
+      }
+
+      const allAdhReceived =
+        matching.length > 0 &&
+        matching.every((f) => f.adhStatus === "Received");
+      const allSdoReceived =
+        matching.length > 0 &&
+        matching.every((f) => f.sdoStatus === "Received");
+
+      return {
+        ...grp,
+        farmers: matching,
+        totalAmount: totalAmt,
+        adhStatus: allAdhReceived ? "Received" : "Pending",
+        sdoStatus: allSdoReceived ? "Received" : "Pending",
+      };
+    });
+  }, [consignmentFilteredFarmers]);
+
+  // Aggregate calculation helper for Material Consignments (Stages 3, 4, 5)
+  const calculateVendorTotals = (targetGroups: VendorGroupRow[]) => {
+    let totalFarmerCount = 0;
+    let totalWeightKg = 0;
+    let totalPieces = 0;
+
+    targetGroups.forEach((grp) => {
+      totalFarmerCount += grp.farmerCount;
+
+      (grp.farmers || []).forEach((f) => {
+        // Parse weight in kg
+        const wMatch = f.weightOrQuantity.match(
+          /(\d+(?:\.\d+)?)\s*(?:किग्रा|kg|Kg|किलो)/i,
+        );
+        if (wMatch) totalWeightKg += parseFloat(wMatch[1]);
+
+        // Parse pieces / units / items
+        const pMatch = f.weightOrQuantity.match(
+          /(\d+)\s*(?:नग|units?|sets?|items?|नोजल|स्प्रेयर|स्प्रिंकलर)/i,
+        );
+        if (pMatch) totalPieces += parseInt(pMatch[1], 10);
+      });
+    });
+
+    return {
+      groupCount: targetGroups.length,
+      farmerCount: totalFarmerCount,
+      weightKg: totalWeightKg,
+      pieces: totalPieces,
+    };
+  };
+
+  // Consignment selection totals (Stages 3, 4, 5)
+  const selectedVendorGroups = useMemo(() => {
+    return vendorGroupRows.filter(
+      (grp) =>
+        grp.farmerIds.length > 0 &&
+        grp.farmerIds.every((id) => selectedIds.includes(id)),
+    );
+  }, [vendorGroupRows, selectedIds]);
+
+  const allVendorTotals = useMemo(() => {
+    return calculateVendorTotals(vendorGroupRows);
+  }, [vendorGroupRows]);
+
+  const selectedVendorTotals = useMemo(() => {
+    return calculateVendorTotals(selectedVendorGroups);
+  }, [selectedVendorGroups]);
+
+  const hasVendorSelection = selectedVendorGroups.length > 0;
+  const activeVendorTotals = hasVendorSelection
+    ? selectedVendorTotals
+    : allVendorTotals;
+
+  // Stage 1 & 2 Totals
+  const stage1And2Totals = useMemo(() => {
+    const target =
+      selectedIds.length > 0
+        ? filteredFarmers.filter((f) => selectedIds.includes(f.id))
+        : filteredFarmers;
+
+    let totalHa = 0;
+    let totalFarmerShare = 0;
+    let totalSubsidy = 0;
+    let totalWeightKg = 0;
+
+    target.forEach((f) => {
+      const aMatch = f.hectareArea.match(/(\d+(?:\.\d+)?)/);
+      if (aMatch) totalHa += parseFloat(aMatch[1]);
+
+      const fsNum = parseFloat(f.farmerShare.replace(/[₹,\s]/g, ""));
+      if (!isNaN(fsNum)) totalFarmerShare += fsNum;
+
+      const sNum = parseFloat(f.subsidyAmount.replace(/[₹,\s]/g, ""));
+      if (!isNaN(sNum)) totalSubsidy += sNum;
+
+      const wMatch = f.weightOrQuantity.match(
+        /(\d+(?:\.\d+)?)\s*(?:किग्रा|kg|Kg|किलो)/i,
+      );
+      if (wMatch) totalWeightKg += parseFloat(wMatch[1]);
+    });
+
+    return {
+      count: target.length,
+      totalHa,
+      totalFarmerShare,
+      totalSubsidy,
+      totalWeightKg,
+      hasSelection: selectedIds.length > 0,
+    };
+  }, [filteredFarmers, selectedIds]);
+
+  // Selection handlers
+  const isGroupSelected = (grp: VendorGroupRow) =>
+    grp.farmerIds.length > 0 &&
+    grp.farmerIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectGroup = (grp: VendorGroupRow) => {
+    const allIn = isGroupSelected(grp);
+    if (allIn) {
+      setSelectedIds((prev) =>
+        prev.filter((id) => !grp.farmerIds.includes(id)),
+      );
+    } else {
+      setSelectedIds((prev) =>
+        Array.from(new Set([...prev, ...grp.farmerIds])),
+      );
+    }
+  };
+
+  const isAllVendorSelected =
+    vendorGroupRows.length > 0 &&
+    vendorGroupRows.every((grp) => isGroupSelected(grp));
+
+  const toggleSelectAllVendor = () => {
+    if (isAllVendorSelected) {
+      setSelectedIds([]);
+    } else {
+      const allIds = vendorGroupRows.flatMap((g) => g.farmerIds);
+      setSelectedIds(allIds);
+    }
+  };
+
+  const isAllSelected =
+    filteredFarmers.length > 0 &&
+    filteredFarmers.every((f) => selectedIds.includes(f.id));
 
   const toggleSelectAll = () => {
     if (isAllSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filtered.map((f) => f.id));
+      setSelectedIds(filteredFarmers.map((f) => f.id));
     }
   };
 
   const toggleSelectRow = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
-  // Toggle MP Agro Vendor Checkbox (Multiple Vendors)
   const toggleVendorSelection = (vendor: string) => {
-    setSelectedMpAgroVendors((prev) =>
+    setSelectedVendors((prev) =>
       prev.includes(vendor)
-        ? prev.length > 1
-          ? prev.filter((v) => v !== vendor)
-          : prev // keep at least one
-        : [...prev, vendor]
+        ? prev.filter((v) => v !== vendor)
+        : [...prev, vendor],
     );
   };
 
-  // Single Farmer Action
-  const handleSingleAction = (farmer: FarmerApplication) => {
-    if (stage.stageNumber === 2) {
-      const vendorName = rowVendors[farmer.id] || selectedMpAgroVendors.join(', ') || farmer.vendorName;
-      onAdvanceFarmer(farmer.id, {
-        vendorAssigned: true,
-        vendorName,
-        assignedVendors: [vendorName],
-        workOrderDate: new Date().toISOString().split('T')[0],
-      });
-    } else if (stage.stageNumber === 3) {
-      const now = new Date().toISOString().split('T')[0];
-      const eBillNo = `EB-VEND-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-      const eWayBillNo = `2418-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`;
-      onAdvanceFarmer(farmer.id, {
-        packed: true,
-        eBillGenerated: true,
-        dispatchDate: now,
-        mpAgroStatus: 'Pending',
-        eBill: farmer.eBill || {
-          eBillNo,
-          eBillDate: now,
-          eWayBillNo,
-          vehicleNo: 'MP-04-HE-8921',
-          driverName: 'रामगोपाल यादव',
-          driverMobile: '9826119820',
-          vendorGstin: '23AAACJ1481H1ZG',
-          vendorAddress: `${farmer.vendorName}, Industrial Growth Centre, Bhopal (MP)`,
-          items: [
-            {
-              srNo: 1,
-              itemDescription: `${farmer.subScheme} Components & Standard Fitment`,
-              hsnCode: '842490',
-              quantityWeight: farmer.weightOrQuantity,
-              ratePerUnit: 34000,
-              totalTaxable: 34000,
-              gstRate: 12,
-              gstAmount: 4080,
-              grandTotal: 38080,
-            },
-          ],
-          subTotal: 34000,
-          totalGst: 4080,
-          grandTotal: 38080,
-          paymentMode: 'MPFSTS DBT Escrow Account',
-          authorizedSignatory: 'Branch Logistics Head',
-        },
-      });
-    } else if (stage.stageNumber === 4) {
-      onAdvanceFarmer(farmer.id, { adhStatus: 'Pending' });
-    } else if (stage.stageNumber === 5) {
-      onAdvanceFarmer(farmer.id, {
-        forwardedToBlock: true,
-        blockDispatchDate: new Date().toISOString().split('T')[0],
-      });
-    } else if (stage.stageNumber === 6) {
-      onAdvanceFarmer(farmer.id, {
-        sdhoVerified: true,
-        sdhoVerificationDate: new Date().toISOString().split('T')[0],
-      });
-    } else if (stage.stageNumber === 7) {
-      onAdvanceFarmer(farmer.id, {
-        delivered: true,
-        deliveredDate: new Date().toISOString().split('T')[0],
-        otpVerified: true,
-        otpTransactionId: `OTP-${Math.floor(100000 + Math.random() * 900000)}`,
-        acknowledgementNo: `ACK-MPFSTS-${farmer.id}`,
-      });
-    } else {
-      onAdvanceFarmer(farmer.id);
+  // Toggle receiving status for a consignment group
+  const handleToggleGroupReceiving = (
+    grp: VendorGroupRow,
+    field: "adhStatus" | "sdoStatus",
+  ) => {
+    const currentStatus = field === "adhStatus" ? grp.adhStatus : grp.sdoStatus;
+    const newStatus: ReceivingStatus =
+      currentStatus === "Received" ? "Pending" : "Received";
+    if (onBatchToggleReceivingStatus) {
+      onBatchToggleReceivingStatus(grp.farmerIds, field, newStatus);
+    } else if (onToggleReceivingStatus) {
+      grp.farmerIds.forEach((id) => onToggleReceivingStatus(id, field));
     }
-
-    setSuccessToast(
-      language === 'hi'
-        ? `आवेदन ${farmer.id} सफलता पूर्वक अगले चरण में प्रेषित कर दिया गया!`
-        : `Application ${farmer.id} successfully forwarded!`
-    );
-    setTimeout(() => setSuccessToast(null), 3500);
   };
 
-  // Batch Forward Selected Applications
-  const handleBatchForward = () => {
+  // Batch action to advance selected farmers
+  const handleBatchAction = () => {
     if (selectedIds.length === 0) return;
+    if (stage.stageNumber === 2 && selectedVendors.length === 0) return;
+    const today = new Date().toISOString().split("T")[0];
+    let extraData: Partial<FarmerApplication> = {};
 
-    if (stage.stageNumber === 2) {
-      // MP Agro Vendor Assignment for all checked
-      const vendorString = selectedMpAgroVendors.join(', ');
-      onAdvanceMultipleFarmers(selectedIds, {
+    if (stage.stageNumber === 1) {
+      // ADH forward to MP Agro
+      extraData = {
+        componentForwarded: true,
+        componentForwardedDate: today,
+      };
+    } else if (stage.stageNumber === 2) {
+      // MP Agro allocate vendor
+      const vendorString = selectedVendors.join(", ");
+      extraData = {
         vendorAssigned: true,
         vendorName: vendorString,
-        assignedVendors: selectedMpAgroVendors,
-        workOrderDate: new Date().toISOString().split('T')[0],
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} आवेदन सफलतापूर्वक चयनित वेंडरों (${vendorString}) को प्रेषित कर दिए गए!`
-          : `${selectedIds.length} applications forwarded to selected vendors (${vendorString})!`
-      );
-    } else if (stage.stageNumber === 3) {
-      // Vendor packing & e-Bills
-      const now = new Date().toISOString().split('T')[0];
-      onAdvanceMultipleFarmers(selectedIds, {
+        assignedVendors: selectedVendors,
+        workOrderDate: today,
         packed: true,
+      };
+    } else if (stage.stageNumber === 3) {
+      // Vendor dispatch
+      extraData = {
+        packed: true,
+        dispatched: true,
+        dispatchDate: today,
+        dispatchVehicleNo: "MP-04-HE-8921",
         eBillGenerated: true,
-        dispatchDate: now,
-        mpAgroStatus: 'Pending',
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} आवेदनों की पैकिंग पूर्ण व e-Bill सृजित कर प्रेषित कर दिए गए!`
-          : `Packed & generated e-Bill for ${selectedIds.length} applications!`
-      );
+      };
     } else if (stage.stageNumber === 4) {
-      // Only forward those marked as 'Received'
-      const eligibleIds = selectedIds.filter(
-        (id) => stageFarmers.find((f) => f.id === id)?.mpAgroStatus === 'Received'
-      );
-      if (eligibleIds.length === 0) {
-        alert(
-          language === 'hi'
-            ? 'कृपया पहले चयनित आवेदनों की स्थिति "Received" दर्ज करें!'
-            : 'Please mark selected applications as Received first before forwarding!'
-        );
-        return;
-      }
-      onAdvanceMultipleFarmers(eligibleIds, { adhStatus: 'Pending' });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${eligibleIds.length} प्राप्त आवेदन जिला ADH को अग्रेषित कर दिए गए!`
-          : `${eligibleIds.length} received applications forwarded to District ADH!`
-      );
+      // ADH Receive
+      extraData = {
+        adhStatus: "Received",
+        adhReceivedDate: today,
+      };
     } else if (stage.stageNumber === 5) {
-      // ADH forwards to respected block
-      const eligibleIds = selectedIds.filter(
-        (id) => stageFarmers.find((f) => f.id === id)?.adhStatus === 'Received'
-      );
-      if (eligibleIds.length === 0) {
-        alert(
-          language === 'hi'
-            ? 'कृपया पहले चयनित आवेदनों की प्राप्ति (Received) दर्ज करें!'
-            : 'Please mark selected applications as Received first before forwarding to blocks!'
-        );
-        return;
-      }
-      onAdvanceMultipleFarmers(eligibleIds, {
-        forwardedToBlock: true,
-        blockDispatchDate: new Date().toISOString().split('T')[0],
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${eligibleIds.length} आवेदन संबंधित विकासखंड (Respected Block) को प्रेषित कर दिए गए!`
-          : `${eligibleIds.length} applications dispatched to their respected blocks!`
-      );
+      // SDO Receive
+      extraData = {
+        sdoStatus: "Received",
+        sdoReceivedDate: today,
+      };
     } else if (stage.stageNumber === 6) {
-      // SDHO verify
-      onAdvanceMultipleFarmers(selectedIds, {
-        sdhoVerified: true,
-        sdhoVerificationDate: new Date().toISOString().split('T')[0],
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} आवेदनों का SDHO सत्यापन पूर्ण कर वितरण चरण में भेजा गया!`
-          : `SDHO verification completed for ${selectedIds.length} applications!`
-      );
+      // Krishak Payment
+      extraData = {
+        farmerSharePaid: true,
+        farmerSharePaymentDate: today,
+        farmerShareTxnId: `PFMS-${Math.floor(100000 + Math.random() * 900000)}`,
+        farmerShareReceiptUploaded: true,
+      };
     } else if (stage.stageNumber === 7) {
-      // Final delivery
-      const now = new Date().toISOString().split('T')[0];
-      onAdvanceMultipleFarmers(selectedIds, {
+      // SDO Distribution
+      extraData = {
         delivered: true,
-        deliveredDate: now,
+        deliveredDate: today,
+        distributionEntryDone: true,
         otpVerified: true,
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} कृषकों को सामग्री वितरण व OTP सत्यापन संपन्न!`
-          : `Delivered to ${selectedIds.length} farmers successfully!`
-      );
-    } else {
-      // Stage 1 (ADH Review)
-      onAdvanceMultipleFarmers(selectedIds, {
-        adhChecked: true,
-        adhReviewedDate: new Date().toISOString().split('T')[0],
-      });
-      setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} आवेदन समीक्षा उपरांत MP Agro (राज्य स्तर) को प्रेषित कर दिए गए!`
-          : `${selectedIds.length} applications reviewed and forwarded to MP Agro!`
-      );
+        distributionOfficer: "प्रमोद व्यास (SDHO)",
+      };
+    } else if (stage.stageNumber === 8) {
+      if (selectedIds.length === 1) {
+        const found = filteredFarmers.find((f) => f.id === selectedIds[0]);
+        if (found) {
+          setBillFarmer(found);
+          setBillModalMode("upload");
+          return;
+        }
+      }
+      // Vendor Bill Batch
+      extraData = {
+        billUploaded: true,
+        billDate: today,
+        billFileName: `Tax_Invoice_Batch_${today}.pdf`,
+      };
+    } else if (stage.stageNumber === 9) {
+      // MP Agro Payment
+      extraData = {
+        billVerified: true,
+        billVerificationDate: today,
+        vendorPaid: true,
+        vendorPaymentDate: today,
+        vendorPaymentProofUploaded: true,
+        processCompleted: true,
+      };
     }
 
+    onAdvanceMultipleFarmers(selectedIds, extraData);
+    setSuccessToast(
+      isStage7
+        ? language === "hi"
+          ? `चयनित ${selectedIds.length} कृषकों को सामग्री वितरित एवं डिस्पैच में सुरक्षित!`
+          : `${selectedIds.length} farmers distributed and stored in dispatch!`
+        : isStage8
+          ? language === "hi"
+            ? `चयनित ${selectedIds.length} का सामग्री टैक्स बिल अपलोड एवं MP एग्रो को प्रेषित!`
+            : `Tax invoices uploaded for ${selectedIds.length} records and forwarded to MP Agro!`
+          : language === "hi"
+            ? `चयनित ${selectedIds.length} रिकॉर्ड सफलतापूर्वक अगले चरण में अग्रेषित!`
+            : `${selectedIds.length} records forwarded successfully!`
+    );
     setSelectedIds([]);
     setTimeout(() => setSuccessToast(null), 3500);
   };
 
-  // Batch Toggle Received / Pending in Stage 4 & 5
-  const handleBatchStatusToggle = (status: 'Received' | 'Pending') => {
-    if (selectedIds.length === 0) return;
-    const field = stage.stageNumber === 4 ? 'mpAgroStatus' : 'adhStatus';
-    if (onBatchToggleReceivingStatus) {
-      onBatchToggleReceivingStatus(selectedIds, field, status);
+  const handleVendorBillSubmit = (
+    farmerId: string,
+    billData: {
+      billNo: string;
+      billDate: string;
+      billAmount: string;
+      billFileName?: string;
+      billFileUrl?: string;
+    },
+  ) => {
+    const today = new Date().toISOString().split("T")[0];
+    const extraData: Partial<FarmerApplication> = {
+      billUploaded: true,
+      billNo: billData.billNo,
+      billDate: billData.billDate || today,
+      billAmount: billData.billAmount,
+      billFileName: billData.billFileName,
+      billFileUrl: billData.billFileUrl,
+    };
+
+    onAdvanceFarmer(farmerId, extraData);
+    setSuccessToast(
+      language === "hi"
+        ? `सामग्री टैक्स बिल (${billData.billNo}) सफलतापूर्वक अपलोड हुआ एवं भुगतान स्वीकृति हेतु MP एग्रो को प्रेषित!`
+        : `Tax invoice (${billData.billNo}) uploaded & forwarded to MP Agro for disbursement!`,
+    );
+    setTimeout(() => setSuccessToast(null), 3500);
+  };
+
+  const handleDirectBillUpload = (
+    farmer: FarmerApplication,
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const today = new Date().toISOString().split("T")[0];
+    const reader = new FileReader();
+    reader.onload = (loadEvent) => {
+      const result = loadEvent.target?.result as string;
+      const billNo =
+        farmer.billNo || `INV-${farmer.id.replace("MP-2026-FST-", "")}-2026`;
+      const billAmount =
+        farmer.subsidyAmount || farmer.moneyNeeded || "₹ 49,200";
+
+      onAdvanceFarmer(farmer.id, {
+        billUploaded: true,
+        billNo,
+        billDate: today,
+        billAmount,
+        billFileName: file.name,
+        billFileUrl: result,
+      });
+
       setSuccessToast(
-        language === 'hi'
-          ? `चयनित ${selectedIds.length} आवेदनों की स्थिति "${status}" दर्ज की गई!`
-          : `Marked ${selectedIds.length} applications as ${status}!`
+        language === "hi"
+          ? `बिल "${file.name}" सफलतापूर्वक अपलोड किया गया!`
+          : `Bill "${file.name}" uploaded successfully!`,
       );
-      setTimeout(() => setSuccessToast(null), 3000);
+      setTimeout(() => setSuccessToast(null), 3500);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePaymentSuccess = (farmerId: string, txnId: string) => {
+    setKrishakRowState((prev) => ({
+      ...prev,
+      [farmerId]: {
+        ...(prev[farmerId] || {}),
+        isPaid: true,
+        txnId,
+      },
+    }));
+    setSuccessToast(
+      language === "hi"
+        ? `₹ अंश राशि भुगतान दर्ज हुआ (Txn: ${txnId})। कृपया रसीद अपलोड करें।`
+        : `Share payment recorded (Txn: ${txnId}). Please upload receipt.`,
+    );
+    setTimeout(() => setSuccessToast(null), 3500);
+  };
+
+  const handleVendorPaymentSuccess = (farmerId: string, txnId: string) => {
+    const today = new Date().toISOString().split("T")[0];
+    onAdvanceFarmer(farmerId, {
+      billVerified: true,
+      billVerificationDate: today,
+      vendorPaid: true,
+      vendorPaymentDate: today,
+      vendorPaymentTxnId: txnId,
+      vendorPaymentProofUploaded: true,
+      vendorPaymentProofReceiptNo: `PAY-PROOF-${farmerId}`,
+      processCompleted: true,
+    });
+    setSuccessToast(
+      language === "hi"
+        ? `वेंडर को भुगतान सफलतापूर्वक संपन्न हुआ (UTR: ${txnId})!`
+        : `Payment to vendor completed successfully (UTR: ${txnId})!`,
+    );
+    setTimeout(() => setSuccessToast(null), 3500);
+  };
+
+  const handleFileUpload = (
+    farmerId: string,
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (loadEvent) => {
+      const result = loadEvent.target?.result as string;
+      setKrishakRowState((prev) => ({
+        ...prev,
+        [farmerId]: {
+          ...(prev[farmerId] || {}),
+          receiptFileName: file.name,
+          receiptUrl: result,
+        },
+      }));
+      setSuccessToast(
+        language === "hi"
+          ? `रसीद "${file.name}" सफलतापूर्वक संलग्न की गई!`
+          : `Receipt "${file.name}" attached successfully!`,
+      );
+      setTimeout(() => setSuccessToast(null), 3500);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUseSampleReceipt = (farmer: FarmerApplication) => {
+    const defaultTxn =
+      krishakRowState[farmer.id]?.txnId ||
+      farmer.farmerShareTxnId ||
+      `UPI-2026-${Math.floor(10000000 + Math.random() * 90000000)}`;
+
+    setKrishakRowState((prev) => ({
+      ...prev,
+      [farmer.id]: {
+        ...(prev[farmer.id] || {}),
+        isPaid: true,
+        txnId: defaultTxn,
+        receiptFileName: `SBI_eChallan_${farmer.id.replace("MP-2026-FST-", "")}.pdf`,
+        receiptUrl: "",
+      },
+    }));
+    setSuccessToast(
+      language === "hi"
+        ? `आधिकारिक ई-चालान रसीद नमूना संलग्न!`
+        : `Sample official e-Challan receipt attached!`,
+    );
+    setTimeout(() => setSuccessToast(null), 3000);
+  };
+
+  const handleKrishakSave = (farmer: FarmerApplication) => {
+    const today = new Date().toISOString().split("T")[0];
+    const rState = krishakRowState[farmer.id] || {};
+
+    const txnId =
+      rState.txnId ||
+      farmer.farmerShareTxnId ||
+      `UPI-2026-${Math.floor(10000000 + Math.random() * 90000000)}`;
+    const receiptNo =
+      farmer.farmerShareReceiptNo ||
+      `REC-FS-${farmer.id.replace("MP-2026-FST-", "")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const receiptFileName =
+      rState.receiptFileName ||
+      farmer.farmerShareReceiptFileName ||
+      `eReceipt_${farmer.id.replace("MP-2026-FST-", "")}.pdf`;
+    const receiptUrl = rState.receiptUrl || farmer.farmerShareReceiptUrl || "";
+
+    const extraData: Partial<FarmerApplication> = {
+      farmerSharePaid: true,
+      farmerSharePaymentDate: today,
+      farmerShareTxnId: txnId,
+      farmerShareReceiptUploaded: true,
+      farmerShareReceiptNo: receiptNo,
+      farmerShareReceiptUrl: receiptUrl,
+      farmerShareReceiptFileName: receiptFileName,
+    };
+
+    onAdvanceFarmer(farmer.id, extraData);
+    setSuccessToast(
+      language === "hi"
+        ? `कृषक अंश राशि एवं रसीद सफलतापूर्वक सुरक्षित!`
+        : `Farmer share payment and receipt saved successfully!`,
+    );
+    setTimeout(() => setSuccessToast(null), 3500);
+  };
+
+  const handleViewReceipt = (farmer: FarmerApplication) => {
+    const rState = krishakRowState[farmer.id];
+    const updatedFarmer: FarmerApplication = {
+      ...farmer,
+      farmerSharePaid: true,
+      farmerShareReceiptUploaded: true,
+      farmerShareReceiptFileName:
+        rState?.receiptFileName ||
+        farmer.farmerShareReceiptFileName ||
+        `eReceipt_${farmer.id}.pdf`,
+      farmerShareReceiptUrl: rState?.receiptUrl || farmer.farmerShareReceiptUrl,
+      farmerShareTxnId: rState?.txnId || farmer.farmerShareTxnId,
+    };
+
+    if (onViewFarmerReceipt) {
+      onViewFarmerReceipt(updatedFarmer);
+    } else {
+      setPreviewReceiptFarmer(updatedFarmer);
     }
   };
 
-  const hasActiveFilters =
-    schemeFilter !== 'All' ||
-    subSchemeFilter !== 'All' ||
-    schemeTypeFilter !== 'All' ||
-    blockFilter !== 'All';
-
-  const resetAllFilters = () => {
-    setSchemeFilter('All');
-    setSubSchemeFilter('All');
-    setSchemeTypeFilter('All');
-    setBlockFilter('All');
-    setSearch('');
-  };
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       {/* Toast Notification */}
       {successToast && (
-        <div className="p-3.5 rounded-2xl bg-emerald-600 text-white font-bold text-xs flex items-center gap-2 shadow-lg animate-in slide-in-from-top duration-200">
+        <div className="fixed top-20 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-2xl bg-emerald-600 text-white text-xs font-bold shadow-xl animate-in fade-in slide-in-from-top-4">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{successToast}</span>
+        </div>
+      )}
+
+      {/* Floating Bottom-Right Corner Action Button with Summary */}
+      {selectedIds.length > 0 && !showDispatched && !isStage8 && (
+        <div className="fixed bottom-6 right-6 z-50 flex flex-col sm:flex-row items-end sm:items-center gap-2.5">
+          {/* Grouped Consignment (Stages 3, 4, 5) Calculation Pill */}
+          {isGroupedConsignmentStage && activeVendorTotals.farmerCount > 0 && (
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-900/95 backdrop-blur-md text-white text-xs font-black shadow-2xl border border-slate-700 animate-in fade-in slide-in-from-bottom-2">
+              <span className="text-amber-400 font-bold">
+                {language === "hi" ? "कुल योग:" : "Total:"}
+              </span>
+              {activeVendorTotals.weightKg > 0 && (
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-500/30 text-emerald-300">
+                  {activeVendorTotals.weightKg}{" "}
+                  {language === "hi" ? "किग्रा" : "kg"}
+                </span>
+              )}
+              {activeVendorTotals.pieces > 0 && (
+                <span className="px-2 py-0.5 rounded-lg bg-blue-500/30 text-blue-300">
+                  {activeVendorTotals.pieces}{" "}
+                  {language === "hi" ? "नग" : "items"}
+                </span>
+              )}
+              {activeVendorTotals.weightKg === 0 &&
+                activeVendorTotals.pieces === 0 && (
+                  <span className="px-2 py-0.5 rounded-lg bg-blue-500/30 text-blue-300">
+                    {activeVendorTotals.farmerCount}{" "}
+                    {language === "hi" ? "नग" : "items"}
+                  </span>
+                )}
+            </div>
+          )}
+
+          {/* Stage 2 (MP Agro): Vendor selection dropdown placed BEFORE Forward Button */}
+          {isStage2 && (
+            <div className="relative inline-block text-left">
+              <button
+                type="button"
+                onClick={() => setIsVendorDropdownOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-2 px-4 py-3 rounded-2xl text-xs font-black shadow-2xl transition cursor-pointer border-2 backdrop-blur-md ${
+                  selectedVendors.length === 0
+                    ? "bg-amber-500 text-white border-amber-300 hover:bg-amber-600 animate-pulse"
+                    : "bg-slate-900/95 text-white border-slate-700 hover:bg-slate-800"
+                }`}
+              >
+                <Building2
+                  className={`w-4 h-4 ${selectedVendors.length === 0 ? "text-white" : "text-amber-400"}`}
+                />
+                <span className="max-w-[190px] truncate">
+                  {selectedVendors.length === 0
+                    ? language === "hi"
+                      ? "वेंडर चुनें *"
+                      : "Select Vendor *"
+                    : selectedVendors.length === 1
+                      ? selectedVendors[0]
+                      : language === "hi"
+                        ? `चयनित वेंडर (${selectedVendors.length})`
+                        : `Vendors (${selectedVendors.length})`}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-300" />
+              </button>
+
+              {isVendorDropdownOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setIsVendorDropdownOpen(false)}
+                  />
+                  <div className="absolute bottom-full mb-3 right-0 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3.5 z-50 space-y-2 text-slate-800 animate-in fade-in slide-in-from-bottom-2">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                      <span className="text-xs font-black text-slate-800">
+                        {language === "hi"
+                          ? "अधिकृत वेंडर चयन"
+                          : "Select Empanelled Vendors"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            selectedVendors.length === EMPANELLED_VENDORS.length
+                          ) {
+                            setSelectedVendors([]);
+                          } else {
+                            setSelectedVendors([...EMPANELLED_VENDORS]);
+                          }
+                        }}
+                        className="text-[10px] font-bold text-[#0a4b8f] hover:underline cursor-pointer"
+                      >
+                        {selectedVendors.length === EMPANELLED_VENDORS.length
+                          ? language === "hi"
+                            ? "सभी हटाएं"
+                            : "Clear All"
+                          : language === "hi"
+                            ? "सभी चुनें"
+                            : "Select All"}
+                      </button>
+                    </div>
+
+                    <div className="max-h-48 overflow-y-auto space-y-1 py-1">
+                      {EMPANELLED_VENDORS.map((v) => {
+                        const isChecked = selectedVendors.includes(v);
+                        return (
+                          <label
+                            key={v}
+                            className="flex items-start gap-2 p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleVendorSelection(v)}
+                              className="mt-0.5 w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                            />
+                            <span
+                              className={`leading-tight ${
+                                isChecked
+                                  ? "text-slate-900 font-bold"
+                                  : "text-slate-600"
+                              }`}
+                            >
+                              {v}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsVendorDropdownOpen(false)}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-[#0a4b8f] hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {language === "hi"
+                          ? "चयन पुष्टि करें"
+                          : "Confirm Selection"}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleBatchAction}
+            disabled={isStage2 && selectedVendors.length === 0}
+            title={
+              isStage2 && selectedVendors.length === 0
+                ? language === "hi"
+                  ? "कृपया पहले वेंडर का चयन करें"
+                  : "Please select vendor first"
+                : ""
+            }
+            className={`flex items-center gap-2.5 px-6 py-3.5 rounded-2xl font-black text-sm shadow-2xl transition border-2 ${
+              isStage2 && selectedVendors.length === 0
+                ? "bg-slate-400 text-white border-slate-300 cursor-not-allowed opacity-75"
+                : isStage7
+                  ? "bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white border-emerald-400 shadow-emerald-700/20 cursor-pointer"
+                  : "bg-[#0a4b8f] hover:bg-blue-800 active:scale-95 text-white border-white/30 cursor-pointer"
+            }`}
+          >
+            {isStage7 ? (
+              <CheckCircle2 className="w-5 h-5" />
+            ) : (
+              <ArrowRight className="w-5 h-5" />
+            )}
+            <span>
+              {isStage7
+                ? "Distributed"
+                : isStage8
+                  ? language === "hi"
+                    ? `चयनित ${selectedIds.length} का बिल अपलोड करें`
+                    : `Upload Bills for (${selectedIds.length})`
+                  : stage.stageNumber === 4
+                    ? language === "hi"
+                      ? `चयनित ${selectedIds.length} ADH प्राप्ति स्वीकारें`
+                      : `Accept ADH Inward (${selectedIds.length})`
+                    : stage.stageNumber === 5
+                      ? language === "hi"
+                        ? `चयनित ${selectedIds.length} SDO प्राप्ति स्वीकारें`
+                        : `Accept SDO Inward (${selectedIds.length})`
+                      : isStage9
+                        ? language === "hi"
+                          ? `चयनित ${selectedIds.length} वेंडर को भुगतान करें`
+                          : `Pay to Vendor (${selectedIds.length})`
+                      : language === "hi"
+                        ? `चयनित ${selectedIds.length} रिकॉर्ड अग्रेषित करें`
+                        : `Forward Selected (${selectedIds.length})`}
+            </span>
+          </button>
         </div>
       )}
 
       {/* Stage Header Banner */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-[#0a4b8f] text-white flex items-center justify-center font-black text-sm">
-                {stage.stageNumber}
-              </span>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900">
-                {language === 'hi' ? stage.titleHi : stage.titleEn}
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-2xl bg-[#0a4b8f] text-white flex items-center justify-center font-black text-sm shadow-xs shrink-0">
+              {stage.stageNumber}
+            </span>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 m-0">
+                {language === "hi" ? stage.titleHi : stage.titleEn}
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-slate-600 font-medium">
-              {language === 'hi' ? stage.subtitleHi : stage.subtitleEn}
-            </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="text-right">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                {language === 'hi' ? 'उत्तरदायी प्राधिकारी' : 'Responsible Authority'}
-              </span>
-              <span className="text-xs font-black text-[#0a4b8f]">
-                {language === 'hi' ? stage.roleHi : stage.roleEn}
+          {/* Right Side: Current Login Badge + Records Badge */}
+          <div className="flex items-center gap-2.5 shrink-0 self-end md:self-auto">
+            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-2xl bg-slate-900 text-white shadow-xs border border-slate-800">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-black tracking-wide">
+                {language === "hi" ? stage.loginNameHi : stage.loginNameEn}
               </span>
             </div>
-            <span className={`px-3 py-1.5 rounded-xl text-xs font-black border ${stage.badgeColor}`}>
-              {stageFarmers.length} {language === 'hi' ? 'सक्रिय रिकॉर्ड' : 'Active Records'}
-            </span>
-          </div>
-        </div>
 
-        {/* Operational Guidelines for this Stage */}
-        <div className="bg-[#fcf9f2] rounded-2xl p-4 border border-[#e6decb] flex items-start gap-3 text-xs text-slate-700">
-          <ShieldCheck className="w-4 h-4 text-[#0a4b8f] mt-0.5 shrink-0" />
-          <div>
-            <span className="font-extrabold text-slate-900 block mb-0.5">
-              {language === 'hi'
-                ? `प्रक्रिया नियम (Stage ${stage.stageNumber} Workflow Mandate):`
-                : `Official Process Mandate (Stage ${stage.stageNumber}):`}
-            </span>
-            <span>
-              {stage.stageNumber === 1 && (language === 'hi'
-                ? 'ADH अधिकारी योजना, उप-योजना, योजना का प्रकार एवं विकासखंड (Block) चुनकर आवेदनों की समीक्षा करता है। पहले कॉलम के चेकबॉक्स से एक या एकाधिक आवेदनों को चुनकर एक साथ MP Agro को प्रेषित किया जा सकता है।'
-                : 'ADH reviews applications by Scheme, Sub-Scheme, Scheme Type and Block. Select multiple applications using checkboxes to forward them all at once to MP Agro.')}
-              {stage.stageNumber === 2 && (language === 'hi'
-                ? 'MP Agro राज्य स्तर पर आवेदनों को चेकबॉक्स द्वारा चुनता है, एकाधिक अधिकृत वेंडरों (Multiple Vendors) का चयन करता है, और चयनित वेंडरों को कार्यादेश एक साथ प्रेषित करता है।'
-                : 'MP Agro selects applications, chooses one or multiple empanelled vendors, and forwards orders to selected vendors simultaneously.')}
-              {stage.stageNumber === 3 && (language === 'hi'
-                ? 'वेंडर सामग्री की पैकिंग व कृषक सूची मिलान कर इलेक्ट्रॉनिक बिल (e-Bill) व चालान सृजित करता है। एकाधिक ऑर्डर को चुनकर एक साथ डिस्पैच किया जा सकता है।'
-                : 'Vendors pack kits, verify farmer list, generate e-Bills and dispatch selected consignments to MP Agro.')}
-              {stage.stageNumber === 4 && (language === 'hi'
-                ? 'MP Agro केंद्रीय गोदाम पर सामग्री आमद का सत्यापन कर Received या Pending स्थिति दर्ज की जाती है। Received आवेदनों को चुनकर जिला ADH को एक साथ भेजा जाता है।'
-                : 'Consignment & e-Bill arrive at MP Agro; mark Received or Pending. Select multiple received applications to forward to District ADH.')}
-              {stage.stageNumber === 5 && (language === 'hi'
-                ? 'जिला ADH सामग्री व बिल की आमद Received/Pending दर्ज करता है एवं प्राप्त होने पर कृषक के संबंधित विकासखंड (Block) को एक साथ अग्रेषित करता है।'
-                : 'District ADH receives material & e-Bill, marks Received/Pending, and forwards selected applications to their respected Blocks.')}
-              {stage.stageNumber === 6 && (language === 'hi'
-                ? 'विकासखंड स्तर पर SDHO सामग्री का भौतिक मिलान व सत्यापन करता है। चेकबॉक्स द्वारा एकाधिक आवेदनों का सत्यापन एक साथ पूर्ण करें।'
-                : 'Block SDHO verifies physical consignment against farmer application details for the block.')}
-              {stage.stageNumber === 7 && (language === 'hi'
-                ? 'सामग्री कृषक को सुपुर्द कर आधार OTP पुष्टि व डिजिटल पावती जारी की जाती है। वितरण पूर्ण करें।'
-                : 'Final delivery to farmer with Aadhaar OTP confirmation and live acknowledgement slip.')}
+            <span
+              className={`px-3 py-1.5 rounded-2xl text-xs font-black border ${stage.badgeColor}`}
+            >
+              {showDispatched ? dispatchedFarmers.length : stageFarmers.length}{" "}
+              {showDispatched
+                ? isStage7
+                  ? language === "hi"
+                    ? "डिस्पैच रिकॉर्ड"
+                    : "Dispatch Records"
+                  : language === "hi"
+                  ? "प्रेषित रिकॉर्ड"
+                  : "Dispatched Records"
+                : language === "hi"
+                  ? "सक्रिय रिकॉर्ड"
+                  : "Active Records"}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Main Table Card */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 space-y-4">
-        {/* ADH Filters: Scheme, Sub-Scheme, Scheme-Type, Block */}
-        <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Filter className="w-4 h-4 text-[#0a4b8f]" />
-              <span className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                {stage.stageNumber === 1 || stage.stageNumber === 5
-                  ? (language === 'hi' ? 'ADH चयन फ़िल्टर (योजना, उप-योजना, प्रकार एवं ब्लॉक)' : 'ADH Selection Filters')
-                  : (language === 'hi' ? 'चयन फ़िल्टर (Scheme, Sub-Scheme, Type & Block)' : 'Filters (Scheme, Sub-Scheme, Type & Block)')}
+      {/* SDO Available Stock & Inventory Header (Stage 7) */}
+      {isStage7 && (
+        <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white rounded-3xl p-5 shadow-sm space-y-4 border border-emerald-800/60 animate-in fade-in duration-150">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-800/80">
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center font-black">
+                <Package className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-black text-white">
+                  {language === "hi"
+                    ? "SDO भौतिक स्टॉक एवं उपलब्ध सामग्री स्थिति"
+                    : "SDO Material Stock & Available Inventory"}
+                </h3>
+                <p className="text-xs text-emerald-200">
+                  {language === "hi"
+                    ? "गोदाम में उपलब्ध सामग्री (जैसे ही कृषक को सामग्री वितरित होगी, उपलब्ध मात्रा स्वतः घट जाएगी)"
+                    : "Available quantity with SDO (decreases automatically as items are distributed to farmers)"}
+                </p>
+              </div>
+            </div>
+
+            {/* Highlight Pill: Available Quantity with SDO */}
+            <div className="flex items-center gap-2 bg-emerald-500/20 border border-emerald-400/40 px-3.5 py-1.5 rounded-2xl self-start sm:self-auto">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-bold text-emerald-100">
+                {language === "hi" ? "लाइव स्टॉक ट्रैकर" : "Live Inventory Tracker"}
               </span>
             </div>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="text-xs font-bold text-red-600 hover:text-red-700 flex items-center gap-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>{language === 'hi' ? 'फ़िल्टर हटाएं (Reset)' : 'Reset Filters'}</span>
-              </button>
-            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* 1. Scheme Selector */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-600 block">
-                {language === 'hi' ? '1. योजना (Scheme):' : 'Scheme:'}
-              </label>
-              <select
-                value={schemeFilter}
-                onChange={(e) => setSchemeFilter(e.target.value)}
-                className="w-full text-xs font-bold p-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0a4b8f] cursor-pointer"
-              >
-                {allSchemes.map((s) => (
-                  <option key={s} value={s}>
-                    {s === 'All' ? (language === 'hi' ? 'सभी योजनाएं (All Schemes)' : 'All Schemes') : s}
-                  </option>
-                ))}
-              </select>
+          {/* KPI Cards: Inward Stock, Distributed, and AVAILABLE QUANTITY */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Card 1: Total Inward Stock Received by SDO */}
+            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3.5 border border-white/10 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">
+                {language === "hi"
+                  ? "SDO कुल प्राप्त स्टॉक"
+                  : "Total Inward Stock Received"}
+              </span>
+              <div className="text-2xl font-black text-white">
+                {sdoTotalInwardStock}{" "}
+                <span className="text-xs font-bold text-emerald-200">
+                  {language === "hi" ? "नग / सेट" : "Sets"}
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-300 font-medium">
+                {language === "hi"
+                  ? "चरण 5 में भौतिक रूप से स्वीकृत"
+                  : "Accepted inward at Stage 5"}
+              </div>
             </div>
 
-            {/* 2. Sub-Scheme Selector */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-600 block">
-                {language === 'hi' ? '2. उप-योजना (Sub-Scheme):' : 'Sub-Scheme:'}
-              </label>
-              <select
-                value={subSchemeFilter}
-                onChange={(e) => setSubSchemeFilter(e.target.value)}
-                className="w-full text-xs font-bold p-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0a4b8f] cursor-pointer"
-              >
-                {allSubSchemes.map((ss) => (
-                  <option key={ss} value={ss}>
-                    {ss === 'All' ? (language === 'hi' ? 'सभी उप-योजनाएं (All Sub-Schemes)' : 'All Sub-Schemes') : ss}
-                  </option>
-                ))}
-              </select>
+            {/* Card 2: Distributed Quantity */}
+            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3.5 border border-white/10 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200 block">
+                {language === "hi"
+                  ? "कृषकों को वितरित सामग्री"
+                  : "Distributed to Farmers"}
+              </span>
+              <div className="text-2xl font-black text-blue-300">
+                {sdoDistributedCount}{" "}
+                <span className="text-xs font-bold text-blue-200">
+                  {language === "hi" ? "नग / सेट" : "Sets"}
+                </span>
+              </div>
+              <div className="text-[11px] text-blue-200 font-medium">
+                {language === "hi"
+                  ? "पावती एवं वितरण प्रविष्टि संपन्न"
+                  : "Dispatched with proof"}
+              </div>
             </div>
 
-            {/* 3. Scheme-Type Selector */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-600 block">
-                {language === 'hi' ? '3. योजना का प्रकार (Scheme-Type):' : 'Scheme Type:'}
-              </label>
-              <select
-                value={schemeTypeFilter}
-                onChange={(e) => setSchemeTypeFilter(e.target.value)}
-                className="w-full text-xs font-bold p-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0a4b8f] cursor-pointer"
-              >
-                {allSchemeTypes.map((st) => (
-                  <option key={st} value={st}>
-                    {st === 'All' ? (language === 'hi' ? 'सभी प्रकार (All Types)' : 'All Types') : st}
-                  </option>
-                ))}
-              </select>
+            {/* Card 3: AVAILABLE QUANTITY WITH SDO (Decreases as distributed!) */}
+            <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-2xl p-3.5 border border-emerald-400/50 shadow-lg space-y-1 text-white">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-100 block">
+                  {language === "hi"
+                    ? "SDO के पास उपलब्ध सामग्री"
+                    : "Available Quantity with SDO"}
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/20 text-white">
+                  {Math.round(
+                    (sdoAvailableQuantity / sdoTotalInwardStock) * 100,
+                  )}
+                  % {language === "hi" ? "शेष" : "left"}
+                </span>
+              </div>
+              <div className="text-3xl font-black text-white">
+                {sdoAvailableQuantity}{" "}
+                <span className="text-sm font-bold text-emerald-100">
+                  {language === "hi" ? "नग उपलब्ध" : "Sets Available"}
+                </span>
+              </div>
+              <div className="text-[11px] text-emerald-100 font-semibold">
+                {language === "hi"
+                  ? "* कृषक को वितरण करने पर यह मात्रा स्वतः कम हो जाती है।"
+                  : "* Decreases whenever items are distributed to farmers."}
+              </div>
             </div>
+          </div>
 
-            {/* 4. Block Selector (ADH can select block) */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-[#0a4b8f] block">
-                {language === 'hi' ? '4. विकासखंड (Block - ADH Select):' : 'Block (ADH Select):'}
-              </label>
+          {/* Quick Item-wise breakdown badges */}
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            <span className="text-[11px] font-bold text-emerald-200">
+              {language === "hi" ? "घटकवार उपलब्ध स्टॉक:" : "Item-wise Available:"}
+            </span>
+            {sdoItemStockBreakdown.map((b) => (
+              <span
+                key={b.key}
+                className="px-2.5 py-1 rounded-xl bg-white/10 border border-white/10 text-white text-[11px] font-semibold flex items-center gap-1.5"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>{language === "hi" ? b.nameHi : b.nameEn}:</span>
+                <strong className="text-emerald-300 font-black">
+                  {b.avail} {language === "hi" ? "उपलब्ध" : "avail"}
+                </strong>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Records Table Card */}
+      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 space-y-4">
+        {/* Controls Bar: Filters & Dispatch Button */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Dispatch Button in Stages 1, 2, 3, 4, 5, 6, 7, 8 */}
+            {(isStage1 ||
+              isStage2 ||
+              isGroupedConsignmentStage ||
+              isStage6 ||
+              isStage7 ||
+              isStage8) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDispatched((prev) => !prev);
+                  setSelectedIds([]);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer border ${
+                  showDispatched
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {showDispatched
+                    ? isStage7
+                      ? language === "hi"
+                        ? "लंबित वितरण रिकॉर्ड देखें"
+                        : "View Pending Records"
+                      : isStage8
+                        ? language === "hi"
+                          ? "लंबित बिल रिकॉर्ड देखें"
+                          : "View Pending Bills"
+                        : language === "hi"
+                          ? "सक्रिय रिकॉर्ड देखें"
+                          : "View Pending Records"
+                    : isStage7
+                      ? language === "hi"
+                        ? `डिस्पैच रिकॉर्ड (${dispatchedFarmers.length})`
+                        : `Dispatch (${dispatchedFarmers.length})`
+                      : isStage8
+                        ? language === "hi"
+                          ? `अपलोड किए गए बिल (${dispatchedFarmers.length})`
+                          : `Uploaded Bills (${dispatchedFarmers.length})`
+                      : isStage6
+                        ? language === "hi"
+                          ? `भुगतान एवं रसीद अग्रेषित (${dispatchedFarmers.length})`
+                          : `Paid & Forwarded (${dispatchedFarmers.length})`
+                        : language === "hi"
+                          ? `प्रेषित रिकॉर्ड (${dispatchedFarmers.length})`
+                          : `Dispatched (${dispatchedFarmers.length})`}
+                </span>
+              </button>
+            )}
+
+            {/* ADH & SDO: Block Option */}
+            {(isStage1 || isStage4 || isStage5) && (
               <select
                 value={blockFilter}
                 onChange={(e) => setBlockFilter(e.target.value)}
-                className="w-full text-xs font-black p-2 rounded-xl border-2 border-[#0a4b8f]/40 bg-white text-[#0a4b8f] focus:outline-none focus:ring-2 focus:ring-[#0a4b8f] cursor-pointer"
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer"
               >
-                {allBlocks.map((b) => (
+                {blocks.map((b) => (
                   <option key={b} value={b}>
-                    {b === 'All' ? (language === 'hi' ? 'सभी विकासखंड (All Blocks)' : 'All Blocks') : b}
+                    {b === "All"
+                      ? language === "hi"
+                        ? "सभी विकासखंड"
+                        : "All Blocks"
+                      : b}
                   </option>
                 ))}
               </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Top Controls: Search & Receiving Status Filter */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm sm:text-base font-black text-slate-900">
-              {language === 'hi' ? 'आवेदन सूची' : 'Applications List'}
-            </h3>
-            <span className="text-xs font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-              {filtered.length} {language === 'hi' ? 'रिकॉर्ड' : 'Records'}
-            </span>
-            {selectedIds.length > 0 && (
-              <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 animate-pulse">
-                {selectedIds.length} {language === 'hi' ? 'चयनित (Selected)' : 'Selected'}
-              </span>
             )}
-          </div>
 
-          <div className="flex items-center gap-2.5">
-            {/* Stage 4 or 5: Receiving Status Filter */}
-            {(stage.stageNumber === 4 || stage.stageNumber === 5) && (
-              <div className="flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-xl border border-slate-300">
-                <span className="text-xs font-bold text-slate-600">स्थिति:</span>
-                <select
-                  value={receivingFilter}
-                  onChange={(e) => setReceivingFilter(e.target.value as any)}
-                  className="text-xs font-black bg-transparent text-slate-900 focus:outline-none cursor-pointer py-0.5"
+            {/* MP Agro: District Option */}
+            {isStage2 && (
+              <select
+                value={districtFilter}
+                onChange={(e) => setDistrictFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer"
+              >
+                {districts.map((d) => (
+                  <option key={d} value={d}>
+                    {d === "All"
+                      ? language === "hi"
+                        ? "सभी जिले"
+                        : "All Districts"
+                      : d}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Scheme Filter */}
+            {(isStage1 || isStage2 || isGroupedConsignmentStage) && (
+              <select
+                value={schemeFilter}
+                onChange={(e) => {
+                  setSchemeFilter(e.target.value);
+                  setSubSchemeFilter("All");
+                }}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer max-w-[170px] truncate"
+              >
+                {schemes.map((s) => (
+                  <option key={s} value={s}>
+                    {s === "All"
+                      ? language === "hi"
+                        ? "सभी योजनाएं"
+                        : "All Schemes"
+                      : s}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Sub-Scheme Filter */}
+            {(isStage1 || isStage2 || isGroupedConsignmentStage) && (
+              <select
+                value={subSchemeFilter}
+                onChange={(e) => setSubSchemeFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer max-w-[170px] truncate"
+              >
+                {subSchemes.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub === "All"
+                      ? language === "hi"
+                        ? "सभी उप-योजनाएं"
+                        : "All Sub-Schemes"
+                      : sub}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Scheme-Type / Item-Type Filter */}
+            {(isStage1 || isStage2 || isGroupedConsignmentStage) && (
+              <select
+                value={schemeTypeFilter}
+                onChange={(e) => setSchemeTypeFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer max-w-[170px] truncate"
+              >
+                {schemeTypes.map((st) => (
+                  <option key={st} value={st}>
+                    {st === "All"
+                      ? language === "hi"
+                        ? "सभी सामग्री प्रकार"
+                        : "All Item Types"
+                      : st}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Batch Mark as Received button for Stages 4 & 5 */}
+            {(isStage4 || isStage5) &&
+              selectedIds.length > 0 &&
+              onBatchToggleReceivingStatus && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onBatchToggleReceivingStatus(
+                      selectedIds,
+                      isStage4 ? "adhStatus" : "sdoStatus",
+                      "Received",
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition cursor-pointer"
                 >
-                  <option value="All">{language === 'hi' ? 'सभी (All)' : 'All Status'}</option>
-                  <option value="Received">{language === 'hi' ? 'प्राप्त (Received)' : 'Received'}</option>
-                  <option value="Pending">{language === 'hi' ? 'लंबित (Pending)' : 'Pending'}</option>
-                </select>
-              </div>
-            )}
+                  {language === "hi" ? "प्राप्त दर्ज करें" : "Mark as Received"}
+                </button>
+              )}
+          </div>
 
-            {/* Search Input */}
-            <div className="relative w-48 sm:w-64">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder={language === 'hi' ? 'खोजें (आईडी, कृषक, ब्लॉक)...' : 'Search applications...'}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0a4b8f]"
-              />
-            </div>
+          {/* Search bar */}
+          <div className="relative shrink-0">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder={language === "hi" ? "खोजें..." : "Search..."}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#0a4b8f] w-full sm:w-56"
+            />
           </div>
         </div>
 
-        {/* The Exact Table with Required Columns + Checkbox at First Column */}
-        {/* | Checkbox | S.No | Farmer Name | Block | Scheme | Sub-Scheme | Scheme-Type | Hectare (Area) | Weight How Much We Want | Money Needed | Subsidy % | Subsidy Amount | Status / e-Bill | Action | */}
-        <div className="overflow-x-auto rounded-2xl border border-slate-200">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-[#f8fafc] text-slate-700 font-extrabold whitespace-nowrap">
-              <tr>
-                {/* Checkbox Column at First Position */}
-                <th className="px-3 py-3 text-center w-10">
-                  <div className="flex items-center justify-center">
+        {/* ========================================================
+            CASE A: FIRST TWO LOGINS -> STAGE 1 (ADH) & STAGE 2 (MP AGRO)
+            Columns strictly:
+            radio button for check | S.NO | Farmer Name | Block | Scheme | sub-scheme | item-type | Hectare | Weight | Farmer Share | subsidy | Subsidy amount
+            ======================================================== */}
+        {(isStage1 || isStage2) && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 w-8">
+                    {!showDispatched && (
+                      <input
+                        type="checkbox"
+                        checked={isAllSelected}
+                        onChange={toggleSelectAll}
+                        className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                      />
+                    )}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "क्र." : "S.No."}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "कृषक का नाम" : "Farmer Name"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "विकासखंड" : "Block"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "योजना" : "Scheme"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "उप-योजना" : "Sub-Scheme"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "सामग्री का प्रकार" : "Item Type"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "रकबा (हेक्टेयर)" : "Hectare"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "मांग वजन/मात्रा" : "Weight"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "कृषक अंश" : "Farmer Share"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "अनुदान %" : "Subsidy"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "अनुदान राशि" : "Subsidy Amount"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                {filteredFarmers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={12}
+                      className="py-8 text-center text-slate-400 font-bold"
+                    >
+                      {showDispatched
+                        ? language === "hi"
+                          ? "कोई प्रेषित रिकॉर्ड नहीं मिला।"
+                          : "No dispatched records found."
+                        : language === "hi"
+                          ? "इस चरण में वर्तमान में कोई सक्रिय रिकॉर्ड नहीं है।"
+                          : "No active records in this stage currently."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredFarmers.map((f, idx) => {
+                    const isChecked = selectedIds.includes(f.id);
+
+                    return (
+                      <tr
+                        key={f.id}
+                        className={`hover:bg-slate-50 transition ${isChecked ? "bg-sky-50/40" : ""}`}
+                      >
+                        <td className="py-2.5 px-3">
+                          {!showDispatched ? (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectRow(f.id)}
+                              className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                            />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                          {language === "hi" ? f.farmerNameHi : f.farmerName}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {f.block}
+                        </td>
+                        <td
+                          className="py-2.5 px-3 max-w-[180px] truncate"
+                          title={f.scheme}
+                        >
+                          {f.scheme}
+                        </td>
+                        <td
+                          className="py-2.5 px-3 max-w-[180px] truncate"
+                          title={f.subScheme}
+                        >
+                          {f.subScheme}
+                        </td>
+                        <td
+                          className="py-2.5 px-3 max-w-[150px] truncate"
+                          title={f.schemeType}
+                        >
+                          {f.schemeType}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {f.hectareArea}
+                        </td>
+                        <td
+                          className="py-2.5 px-3 max-w-[160px] truncate"
+                          title={f.weightOrQuantity}
+                        >
+                          {f.weightOrQuantity}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-amber-700 whitespace-nowrap">
+                          {f.farmerShare}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-emerald-700 whitespace-nowrap">
+                          {f.subsidyPercentage}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                          {f.subsidyAmount}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {filteredFarmers.length > 0 && (
+                <tfoot className="bg-slate-100/95 text-slate-900 font-black border-t-2 border-slate-300 text-xs">
+                  <tr
+                    className={
+                      stage1And2Totals.hasSelection
+                        ? "bg-amber-50/90 border-t-2 border-amber-400"
+                        : ""
+                    }
+                  >
+                    <td className="py-3 px-3">
+                      {stage1And2Totals.hasSelection && (
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block animate-pulse" />
+                      )}
+                    </td>
+                    <td className="py-3 px-3 font-black text-xs text-slate-900 whitespace-nowrap">
+                      {language === "hi" ? "कुल योग" : "TOTAL"}
+                    </td>
+                    <td colSpan={5} className="py-3 px-3">
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-xs font-black ${
+                          stage1And2Totals.hasSelection
+                            ? "bg-amber-200 text-amber-950 border border-amber-400"
+                            : "bg-slate-200 text-slate-800"
+                        }`}
+                      >
+                        {stage1And2Totals.hasSelection
+                          ? language === "hi"
+                            ? `चयनित: ${stage1And2Totals.count} कृषक`
+                            : `Selected: ${stage1And2Totals.count} Farmers`
+                          : language === "hi"
+                            ? `समस्त: ${stage1And2Totals.count} कृषक`
+                            : `Total: ${stage1And2Totals.count} Farmers`}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {stage1And2Totals.totalHa > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 border border-purple-300">
+                          {stage1And2Totals.totalHa.toFixed(2)} Ha
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {stage1And2Totals.totalWeightKg > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          {stage1And2Totals.totalWeightKg}{" "}
+                          {language === "hi" ? "किग्रा" : "kg"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 font-bold text-amber-800 whitespace-nowrap">
+                      ₹
+                      {stage1And2Totals.totalFarmerShare.toLocaleString(
+                        "en-IN",
+                      )}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-500">
+                      -
+                    </td>
+                    <td className="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">
+                      ₹{stage1And2Totals.totalSubsidy.toLocaleString("en-IN")}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {/* ========================================================
+            CASE B: STAGES 3 (VENDOR), 4 (ADH INWARD) & 5 (SDO INWARD)
+            Exact same details sent to/by vendor:
+            sn | scheme-name | sub-scheme-name | district name | block name | number of farmers | type of item | total amount of item (+ Receiving Status for ADH & SDO)
+            ======================================================== */}
+        {isGroupedConsignmentStage && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 w-8">
+                    {!showDispatched && (
+                      <input
+                        type="checkbox"
+                        checked={isAllVendorSelected}
+                        onChange={toggleSelectAllVendor}
+                        className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                      />
+                    )}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "क्र." : "SN"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "योजना का नाम" : "Scheme Name"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "उप-योजना का नाम" : "Sub-Scheme Name"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "जिले का नाम" : "District Name"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "विकासखंड का नाम" : "Block Name"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi"
+                      ? "कृषकों की संख्या"
+                      : "Number of Farmers"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "सामग्री प्रकार" : "Item-Type"}
+                  </th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">
+                    {language === "hi" ? "सामग्री" : "Item"}
+                  </th>
+                  {(isStage4 || isStage5) && (
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">
+                      {language === "hi"
+                        ? "प्राप्ति स्वीकृति"
+                        : "Receiving Status"}
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                {vendorGroupRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={isStage4 || isStage5 ? 10 : 9}
+                      className="py-8 text-center text-slate-400 font-bold"
+                    >
+                      {showDispatched
+                        ? language === "hi"
+                          ? "कोई प्रेषित सामग्री रिकॉर्ड नहीं मिला।"
+                          : "No dispatched material records found."
+                        : language === "hi"
+                          ? "वर्तमान में कोई सामग्री प्राप्ति/प्रेषण हेतु उपलब्ध नहीं है।"
+                          : "No records available for dispatch/receiving currently."}
+                    </td>
+                  </tr>
+                ) : (
+                  vendorGroupRows.map((grp, idx) => {
+                    const isChecked = isGroupSelected(grp);
+                    const currentReceivingStatus = isStage4
+                      ? grp.adhStatus
+                      : grp.sdoStatus;
+
+                    return (
+                      <tr
+                        key={grp.groupKey}
+                        className={`hover:bg-slate-50 transition ${isChecked ? "bg-sky-50/40" : ""}`}
+                      >
+                        <td className="py-2.5 px-3">
+                          {!showDispatched ? (
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectGroup(grp)}
+                              className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                            />
+                          ) : (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          {grp.scheme}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {grp.subScheme}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap font-bold text-slate-800">
+                          {grp.district}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {grp.block}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-full bg-sky-100 text-[#0a4b8f] font-bold text-xs">
+                            {grp.farmerCount}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {grp.itemType}
+                        </td>
+                        <td
+                          className="py-2.5 px-3 font-medium text-slate-900 max-w-xs truncate"
+                          title={grp.totalAmount}
+                        >
+                          {grp.totalAmount}
+                        </td>
+                        {(isStage4 || isStage5) && (
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleGroupReceiving(
+                                  grp,
+                                  isStage4 ? "adhStatus" : "sdoStatus",
+                                )
+                              }
+                              className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                                currentReceivingStatus === "Received"
+                                  ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                  : "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                              }`}
+                            >
+                              {currentReceivingStatus === "Received"
+                                ? language === "hi"
+                                  ? "✓ प्राप्त"
+                                  : "✓ Received"
+                                : language === "hi"
+                                  ? "लंबित (स्वीकारें)"
+                                  : "Pending (Accept)"}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {vendorGroupRows.length > 0 && (
+                <tfoot className="bg-slate-100/95 text-slate-900 font-black border-t-2 border-slate-300 text-xs">
+                  <tr
+                    className={
+                      hasVendorSelection
+                        ? "bg-amber-50/90 border-t-2 border-amber-400"
+                        : ""
+                    }
+                  >
+                    <td className="py-3 px-3">
+                      {hasVendorSelection && (
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block animate-pulse" />
+                      )}
+                    </td>
+                    <td className="py-3 px-3 font-black text-xs text-slate-900 whitespace-nowrap">
+                      {language === "hi" ? "कुल योग" : "TOTAL"}
+                    </td>
+                    <td colSpan={4} className="py-3 px-3">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-xs font-black ${
+                            hasVendorSelection
+                              ? "bg-amber-200 text-amber-950 border border-amber-400"
+                              : "bg-slate-200 text-slate-800"
+                          }`}
+                        >
+                          {hasVendorSelection
+                            ? language === "hi"
+                              ? `चयनित: ${activeVendorTotals.groupCount} लॉट`
+                              : `Selected: ${activeVendorTotals.groupCount} Lots`
+                            : language === "hi"
+                              ? `समस्त: ${activeVendorTotals.groupCount} लॉट`
+                              : `All: ${activeVendorTotals.groupCount} Lots`}
+                        </span>
+                        {hasVendorSelection && (
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {language === "hi"
+                              ? `(कुल ${allVendorTotals.groupCount} लॉट में से)`
+                              : `(out of ${allVendorTotals.groupCount} lots)`}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <span className="px-2.5 py-1 rounded-full bg-[#0a4b8f] text-white font-black text-xs shadow-xs">
+                        {activeVendorTotals.farmerCount}{" "}
+                        {language === "hi" ? "कृषक" : "Farmers"}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap text-slate-500 font-bold text-xs">
+                      -
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-black">
+                        {activeVendorTotals.weightKg > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            {activeVendorTotals.weightKg}{" "}
+                            {language === "hi" ? "किग्रा" : "kg"}
+                          </span>
+                        )}
+                        {activeVendorTotals.pieces > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300">
+                            {activeVendorTotals.pieces}{" "}
+                            {language === "hi" ? "नग" : "items"}
+                          </span>
+                        )}
+                        {activeVendorTotals.weightKg === 0 &&
+                          activeVendorTotals.pieces === 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 border border-blue-300">
+                              {activeVendorTotals.farmerCount}{" "}
+                              {language === "hi" ? "नग" : "items"}
+                            </span>
+                          )}
+                      </div>
+                    </td>
+                    {(isStage4 || isStage5) && (
+                      <td className="py-3 px-3 text-right">-</td>
+                    )}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        {/* ========================================================
+            CASE C: STAGE 6 (KRISHAK LOGIN)
+            Applied Scheme, Pay column (QR modal), Upload Receipt, Save button
+            ======================================================== */}
+        {isStage6 && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 w-8">
                     <input
                       type="checkbox"
                       checked={isAllSelected}
                       onChange={toggleSelectAll}
-                      className="w-4 h-4 rounded text-[#0a4b8f] focus:ring-[#0a4b8f] cursor-pointer"
-                      title={isAllSelected ? 'Deselect All' : 'Select All'}
+                      className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
                     />
-                  </div>
-                </th>
-                <th className="px-3 py-3 text-center">क्र.सं. (S.No)</th>
-                <th className="px-3 py-3">कृषक का नाम (Farmer Name)</th>
-                <th className="px-3 py-3">विकासखंड (Block)</th>
-                <th className="px-3 py-3">योजना (Scheme)</th>
-                <th className="px-3 py-3">उप-योजना (Sub-Scheme)</th>
-                <th className="px-3 py-3">योजना का प्रकार (Scheme-Type)</th>
-                <th className="px-3 py-3 text-center">रकबा / हेक्टेयर (Hectare)</th>
-                <th className="px-3 py-3">मांग वजन/मात्रा (Weight/Qty)</th>
-                <th className="px-3 py-3 text-right">कुल लागत (Money Needed)</th>
-                <th className="px-3 py-3 text-center">अनुदान % (Subsidy %)</th>
-                <th className="px-3 py-3 text-right">अनुदान राशि (Subsidy Amount)</th>
-                <th className="px-3 py-3 text-center">स्थिति / e-Bill (Status)</th>
-                <th className="px-3 py-3 text-center">कार्यवाही (Action)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 bg-white">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={14} className="px-4 py-12 text-center text-slate-400">
-                    <p className="text-sm font-semibold">
-                      {language === 'hi'
-                        ? 'चयनित फ़िल्टर के अनुसार इस चरण में कोई रिकॉर्ड उपलब्ध नहीं है।'
-                        : 'No records found matching current selection filters.'}
-                    </p>
-                  </td>
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "कृषक विवरण" : "Farmer Details"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "स्थान" : "Location"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "योजना / घटक" : "Scheme / Component"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "अंश राशि" : "Farmer Share"}
+                  </th>
+                  <th className="py-2.5 px-3 text-center">
+                    {language === "hi" ? "भुगतान (Pay)" : "Pay"}
+                  </th>
+                  <th className="py-2.5 px-3 text-center">
+                    {language === "hi" ? "रसीद अपलोड" : "Upload Receipt"}
+                  </th>
+                  <th className="py-2.5 px-3 text-right">
+                    {language === "hi" ? "सुरक्षित करें" : "Save"}
+                  </th>
                 </tr>
-              ) : (
-                filtered.map((f, index) => {
-                  const isChecked = selectedIds.includes(f.id);
-
-                  return (
-                    <tr
-                      key={f.id}
-                      className={`transition-colors ${
-                        isChecked ? 'bg-amber-50/60' : 'hover:bg-slate-50/80'
-                      }`}
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                {filteredFarmers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="py-8 text-center text-slate-400 font-bold"
                     >
-                      {/* Checkbox at First Column */}
-                      <td className="px-3 py-3 text-center">
-                        <div className="flex items-center justify-center">
+                      {language === "hi"
+                        ? "इस चरण में वर्तमान में कोई सक्रिय रिकॉर्ड नहीं है।"
+                        : "No active records in this stage currently."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredFarmers.map((f) => {
+                    const isChecked = selectedIds.includes(f.id);
+                    const rowState = krishakRowState[f.id];
+                    const isPaid = rowState?.isPaid || f.farmerSharePaid;
+                    const receiptFileName =
+                      rowState?.receiptFileName ||
+                      f.farmerShareReceiptFileName ||
+                      (f.farmerShareReceiptUploaded
+                        ? "official_receipt.pdf"
+                        : null);
+
+                    return (
+                      <tr
+                        key={f.id}
+                        className={`hover:bg-slate-50 transition ${isChecked ? "bg-emerald-50/40" : ""}`}
+                      >
+                        <td className="py-3 px-3">
                           <input
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => toggleSelectRow(f.id)}
-                            className="w-4 h-4 rounded text-[#0a4b8f] focus:ring-[#0a4b8f] cursor-pointer"
+                            className="w-4 h-4 rounded text-emerald-600 cursor-pointer"
                           />
-                        </div>
-                      </td>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900">
+                            {language === "hi" ? f.farmerNameHi : f.farmerName}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {f.id}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div>{f.district}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {f.block}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 max-w-xs">
+                          <div className="truncate font-semibold">
+                            {f.scheme}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {f.subScheme}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-amber-700">
+                          {f.farmerShare}
+                        </td>
 
-                      {/* S.No */}
-                      <td className="px-3 py-3 text-center font-bold text-slate-500">
-                        {index + 1}
-                      </td>
-
-                      {/* Farmer Name */}
-                      <td className="px-3 py-3">
-                        <div className="font-extrabold text-slate-900 leading-tight">
-                          {language === 'hi' ? f.farmerNameHi : f.farmerName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                          {f.id} • {f.mobile}
-                        </div>
-                      </td>
-
-                      {/* Block */}
-                      <td className="px-3 py-3 text-slate-700">
-                        <div className="font-black text-slate-900">{f.block}</div>
-                        <div className="text-[11px] text-slate-400 font-semibold">{f.village}</div>
-                      </td>
-
-                      {/* Scheme */}
-                      <td className="px-3 py-3 font-semibold text-[#0a4b8f] max-w-[170px]">
-                        <div className="truncate" title={f.scheme}>{f.scheme}</div>
-                      </td>
-
-                      {/* Sub-Scheme */}
-                      <td className="px-3 py-3 font-medium text-slate-800 max-w-[170px]">
-                        <div className="truncate" title={f.subScheme}>{f.subScheme}</div>
-                      </td>
-
-                      {/* Scheme-Type */}
-                      <td className="px-3 py-3">
-                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-[#0a4b8f] border border-sky-200 whitespace-nowrap">
-                          {f.schemeType}
-                        </span>
-                      </td>
-
-                      {/* Hectare (Mean the Area) */}
-                      <td className="px-3 py-3 text-center font-black text-slate-900 whitespace-nowrap">
-                        {f.hectareArea}
-                      </td>
-
-                      {/* Weight How Much We Want */}
-                      <td className="px-3 py-3 text-slate-800 font-medium max-w-[160px]">
-                        <div className="truncate" title={f.weightOrQuantity}>
-                          {f.weightOrQuantity}
-                        </div>
-                      </td>
-
-                      {/* Money Needed */}
-                      <td className="px-3 py-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                        {f.moneyNeeded}
-                      </td>
-
-                      {/* Subsidy Percentage */}
-                      <td className="px-3 py-3 text-center whitespace-nowrap">
-                        <span className="font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                          {f.subsidyPercentage}
-                        </span>
-                      </td>
-
-                      {/* Subsidy Amount */}
-                      <td className="px-3 py-3 text-right font-mono font-black text-emerald-700 whitespace-nowrap">
-                        {f.subsidyAmount}
-                      </td>
-
-                      {/* Status / e-Bill Column */}
-                      <td className="px-3 py-3 text-center whitespace-nowrap">
-                        <div className="flex flex-col items-center gap-1">
-                          {/* Stage 4: MP Agro Receiving Status */}
-                          {stage.stageNumber === 4 && (
-                            <div className="flex items-center gap-1">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                  f.mpAgroStatus === 'Received'
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                    : 'bg-amber-100 text-amber-900 border border-amber-300 animate-pulse'
-                                }`}
-                              >
-                                {f.mpAgroStatus === 'Received'
-                                  ? (language === 'hi' ? 'प्राप्त (Received)' : 'Received')
-                                  : (language === 'hi' ? 'लंबित (Pending)' : 'Pending')}
+                        {/* Pay Column: Button 'Pay Money' opens QR Modal */}
+                        <td className="py-3 px-3 text-center">
+                          {isPaid ? (
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>
+                                  {language === "hi" ? "भुगतान संपन्न" : "Paid"}
+                                </span>
                               </span>
-                              {onToggleReceivingStatus && (
-                                <button
-                                  type="button"
-                                  onClick={() => onToggleReceivingStatus(f.id, 'mpAgroStatus')}
-                                  className="text-[10px] text-blue-700 underline font-semibold hover:text-blue-900 cursor-pointer"
-                                >
-                                  {f.mpAgroStatus === 'Received' ? 'Set Pending' : 'Mark Received'}
-                                </button>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Stage 5: ADH Receiving Status */}
-                          {stage.stageNumber === 5 && (
-                            <div className="flex items-center gap-1">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                  f.adhStatus === 'Received'
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                    : 'bg-amber-100 text-amber-900 border border-amber-300 animate-pulse'
-                                }`}
+                              <button
+                                type="button"
+                                onClick={() => setQrFarmer(f)}
+                                className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer mt-0.5"
                               >
-                                {f.adhStatus === 'Received'
-                                  ? (language === 'hi' ? 'प्राप्त (Received)' : 'Received')
-                                  : (language === 'hi' ? 'लंबित (Pending)' : 'Pending')}
-                              </span>
-                              {onToggleReceivingStatus && (
-                                <button
-                                  type="button"
-                                  onClick={() => onToggleReceivingStatus(f.id, 'adhStatus')}
-                                  className="text-[10px] text-blue-700 underline font-semibold hover:text-blue-900 cursor-pointer"
-                                >
-                                  {f.adhStatus === 'Received' ? 'Set Pending' : 'Mark Received'}
-                                </button>
-                              )}
+                                {language === "hi" ? "QR विवरण" : "View QR"}
+                              </button>
                             </div>
-                          )}
-
-                          {/* View e-Bill */}
-                          {f.eBill ? (
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => onViewEBill(f)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition cursor-pointer"
+                              onClick={() => setQrFarmer(f)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-sm shadow-emerald-700/20 transition cursor-pointer"
                             >
-                              <FileText className="w-3 h-3" />
-                              <span>{f.eBill.eBillNo}</span>
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>
+                                {language === "hi"
+                                  ? "राशि भुगतान करें"
+                                  : "Pay Money"}
+                              </span>
                             </button>
+                          )}
+                        </td>
+
+                        {/* Upload Receipt Column */}
+                        <td className="py-3 px-3 text-center">
+                          {receiptFileName ? (
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                <FileText className="w-3 h-3 text-blue-600 shrink-0" />
+                                <span className="truncate max-w-[100px]">
+                                  {receiptFileName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewReceipt(f)}
+                                  className="p-0.5 hover:bg-blue-100 rounded text-blue-700 cursor-pointer"
+                                  title={
+                                    language === "hi"
+                                      ? "रसीद देखें"
+                                      : "Preview Receipt"
+                                  }
+                                >
+                                  <Eye className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <label
+                                htmlFor={`receipt-change-${f.id}`}
+                                className="text-[10px] font-bold text-[#0a4b8f] hover:underline cursor-pointer mt-0.5"
+                              >
+                                <input
+                                  type="file"
+                                  id={`receipt-change-${f.id}`}
+                                  accept="image/*,application/pdf"
+                                  className="hidden"
+                                  onChange={(e) => handleFileUpload(f.id, e)}
+                                />
+                                {language === "hi" ? "रसीद बदलें" : "Change"}
+                              </label>
+                            </div>
                           ) : (
-                            <span className="text-[10px] text-slate-400">
-                              {stage.stageNumber < 3 ? 'e-Bill प्रतीक्षित' : 'e-Bill जारी नहीं'}
-                            </span>
+                            <div className="inline-flex items-center gap-1.5">
+                              <label
+                                htmlFor={`receipt-upload-${f.id}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 shadow-2xs transition cursor-pointer"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5 text-slate-600" />
+                                <span>
+                                  {language === "hi"
+                                    ? "रसीद अपलोड"
+                                    : "Upload Receipt"}
+                                </span>
+                                <input
+                                  type="file"
+                                  id={`receipt-upload-${f.id}`}
+                                  accept="image/*,application/pdf"
+                                  className="hidden"
+                                  onChange={(e) => handleFileUpload(f.id, e)}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleUseSampleReceipt(f)}
+                                className="px-2 py-1.5 rounded-xl text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition cursor-pointer"
+                                title={
+                                  language === "hi"
+                                    ? "नमूना ई-चालान रसीद उपयोग करें"
+                                    : "Use sample e-challan receipt"
+                                }
+                              >
+                                {language === "hi" ? "नमूना" : "Sample"}
+                              </button>
+                            </div>
                           )}
+                        </td>
 
-                          {/* Full Details Modal */}
+                        {/* Save Button Column */}
+                        <td className="py-3 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => onViewFarmer(f)}
-                            className="text-[10px] text-slate-500 hover:text-slate-800 underline font-semibold cursor-pointer"
+                            onClick={() => handleKrishakSave(f)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black bg-[#0a4b8f] hover:bg-blue-800 active:scale-95 text-white shadow-md shadow-blue-900/10 transition cursor-pointer"
                           >
-                            {language === 'hi' ? 'पूर्ण विवरण' : 'Details'}
-                          </button>
-                        </div>
-                      </td>
-
-                      {/* Action Column */}
-                      <td className="px-3 py-3 text-center whitespace-nowrap">
-                        <div className="flex flex-col items-center gap-1.5">
-                          {/* Stage 2 Vendor Dropdown per row fallback */}
-                          {stage.stageNumber === 2 && (
-                            <select
-                              value={rowVendors[f.id] || f.vendorName}
-                              onChange={(e) =>
-                                setRowVendors((prev) => ({
-                                  ...prev,
-                                  [f.id]: e.target.value,
-                                }))
-                              }
-                              className="text-[10px] font-bold p-1 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none max-w-[130px]"
-                            >
-                              {EMPANELLED_VENDORS.map((v) => (
-                                <option key={v} value={v}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleSingleAction(f)}
-                            disabled={
-                              (stage.stageNumber === 4 && f.mpAgroStatus !== 'Received') ||
-                              (stage.stageNumber === 5 && f.adhStatus !== 'Received')
-                            }
-                            className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
-                              (stage.stageNumber === 4 && f.mpAgroStatus !== 'Received') ||
-                              (stage.stageNumber === 5 && f.adhStatus !== 'Received')
-                                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                                : 'bg-[#1f4d3a] hover:bg-[#163a2b] text-white active:scale-95'
-                            }`}
-                          >
+                            <Save className="w-3.5 h-3.5" />
                             <span>
-                              {stage.stageNumber === 1 && (language === 'hi' ? 'समीक्षा व भेजें' : 'Check & Forward')}
-                              {stage.stageNumber === 2 && (language === 'hi' ? 'वेंडर को भेजें' : 'Assign & Send')}
-                              {stage.stageNumber === 3 && (language === 'hi' ? 'पैक व e-Bill बनाएं' : 'Pack & e-Bill')}
-                              {stage.stageNumber === 4 && (f.mpAgroStatus === 'Received' ? (language === 'hi' ? 'जिला ADH को भेजें' : 'Send to ADH') : (language === 'hi' ? 'पहले Received करें' : 'Mark Received'))}
-                              {stage.stageNumber === 5 && (f.adhStatus === 'Received' ? (language === 'hi' ? `ब्लॉक ${f.block} भेजें` : `Send to Block`) : (language === 'hi' ? 'पहले Received करें' : 'Mark Received'))}
-                              {stage.stageNumber === 6 && (language === 'hi' ? 'SDHO सत्यापित' : 'Verify SDHO')}
-                              {stage.stageNumber === 7 && (language === 'hi' ? 'वितरित (OTP)' : 'Deliver')}
+                              {language === "hi" ? "सुरक्षित करें" : "Save"}
                             </span>
-                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* ========================================================================= */}
-        {/* BATCH ACTION BAR AT THE BOTTOM (Required for Forwarding Multiple Checked) */}
-        {/* ========================================================================= */}
-        <div className="bg-[#f0f4f8] rounded-2xl p-4 border border-slate-300 space-y-3">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-[#0a4b8f] text-white flex items-center justify-center font-black text-xs">
-                {selectedIds.length}
-              </span>
-              <div>
-                <span className="font-extrabold text-xs sm:text-sm text-slate-900 block">
-                  {language === 'hi'
-                    ? `${selectedIds.length} आवेदन चयनित हैं (Selected Applications)`
-                    : `${selectedIds.length} Applications Selected`}
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  {selectedIds.length > 0
-                    ? (language === 'hi'
-                        ? 'चयनित आवेदनों को एक साथ अगले चरण में प्रेषित करें।'
-                        : 'Forward all checked applications at once.')
-                    : (language === 'hi'
-                        ? 'ऊपर तालिका के चेकबॉक्स पर टिक लगाकर एक या एकाधिक आवेदन चुनें।'
-                        : 'Check rows in the table to forward multiple applications together.')}
-                </span>
-              </div>
-            </div>
-
-            {selectedIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedIds([])}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800 underline self-start md:self-auto cursor-pointer"
-              >
-                {language === 'hi' ? 'चयन रद्द करें (Clear Selection)' : 'Clear Selection'}
-              </button>
-            )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
+        )}
 
-          {/* STAGE 2: MP AGRO MULTI-VENDOR SELECTION */}
-          {stage.stageNumber === 2 && (
-            <div className="p-3.5 rounded-xl bg-white border border-slate-300 space-y-2">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-[#0a4b8f]" />
-                <span className="text-xs font-black text-slate-900">
-                  {language === 'hi'
-                    ? 'MP Agro वेंडर चयन (MP Agro can select multiple vendors):'
-                    : 'Select Empanelled Vendors (Multiple selection enabled):'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 font-medium">
-                {language === 'hi'
-                  ? 'नीचे से एक या एकाधिक वेंडरों को चुनें; चयनित आवेदनों को ये वेंडर आवंटित कर दिए जाएंगे:'
-                  : 'Check one or more vendors to assign to the selected applications:'}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-                {EMPANELLED_VENDORS.map((v) => {
-                  const isVendorChecked = selectedMpAgroVendors.includes(v);
-                  return (
-                    <label
-                      key={v}
-                      className={`flex items-center gap-2 p-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
-                        isVendorChecked
-                          ? 'bg-sky-50 border-[#0a4b8f] text-[#0a4b8f] ring-1 ring-[#0a4b8f]'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+        {/* ========================================================
+            CASE D: STAGE 7 (SDO DISTRIBUTION TO FARMERS WHO PAID SHARE)
+            Columns: Checkbox, Farmer Name, Block, District, Item Type, Quantity, Date of Distribution, View Receipt
+            ======================================================== */}
+        {isStage7 && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={isAllSelected}
+                      onChange={toggleSelectAll}
+                      className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                      title={language === "hi" ? "सभी चुनें" : "Select All"}
+                    />
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "कृषक का नाम" : "Farmer Name"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "विकासखंड" : "Block"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "जिला" : "District"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "सामग्री का प्रकार" : "Item Type"}
+                  </th>
+                  <th className="py-2.5 px-3">
+                    {language === "hi" ? "मात्रा" : "Quantity"}
+                  </th>
+                  <th className="py-2.5 px-3 text-center">
+                    {language === "hi" ? "वितरण दिनांक" : "Date of Distribution"}
+                  </th>
+                  <th className="py-2.5 px-3 text-right">
+                    {language === "hi" ? "रसीद देखें" : "View Receipt"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                {filteredFarmers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="py-8 text-center text-slate-400 font-bold"
                     >
+                      {showDispatched
+                        ? language === "hi"
+                          ? "डिस्पैच में कोई वितरित रिकॉर्ड उपलब्ध नहीं है।"
+                          : "No distributed records stored in dispatch currently."
+                        : language === "hi"
+                          ? "अंशदान भुगतान प्राप्त कोई भी कृषक वर्तमान में वितरण हेतु लंबित नहीं है।"
+                          : "No farmers with paid share pending distribution currently."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredFarmers.map((f) => {
+                    const isChecked = selectedIds.includes(f.id);
+
+                    return (
+                      <tr
+                        key={f.id}
+                        className={`hover:bg-slate-50 transition ${isChecked ? "bg-sky-50/50" : ""}`}
+                      >
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectRow(f.id)}
+                            className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 text-sm">
+                            {language === "hi" ? f.farmerNameHi : f.farmerName}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            {f.id}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-700">
+                          {f.block}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-700">
+                          {f.district}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          <div>{f.subScheme || f.scheme}</div>
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-700">
+                          {f.weightOrQuantity || f.dispatchQty || f.hectareArea}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {f.delivered && f.deliveredDate ? (
+                            <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                              {f.deliveredDate}
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              {language === "hi" ? "वितरण लंबित" : "Pending"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            {f.delivered && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                {language === "hi" ? "वितरित" : "Distributed"}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleViewReceipt(f)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 transition cursor-pointer"
+                              title={
+                                language === "hi"
+                                  ? "कृषक अंशदान रसीद देखें"
+                                  : "View Farmer Share Receipt"
+                              }
+                            >
+                              <Receipt className="w-3.5 h-3.5 text-amber-700" />
+                              <span>
+                                {language === "hi"
+                                  ? "रसीद देखें"
+                                  : "View Receipt"}
+                              </span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* ========================================================
+            CASE E1: STAGE 8 (Vendor Bill Upload)
+            Columns: ITEM NAME | QUANTITY | TOTAL AMOUNT | UPLOAD BILL
+            ======================================================== */}
+        {isStage8 && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-4">
+                    {language === "hi" ? "सामग्री का नाम" : "ITEM NAME"}
+                  </th>
+                  <th className="py-2.5 px-4">
+                    {language === "hi" ? "मात्रा" : "QUANTITY"}
+                  </th>
+                  <th className="py-2.5 px-4">
+                    {language === "hi" ? "कुल राशि" : "TOTAL AMOUNT"}
+                  </th>
+                  <th className="py-2.5 px-4 text-right">
+                    {language === "hi" ? "बिल अपलोड" : "UPLOAD BILL"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                {filteredFarmers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="py-8 text-center text-slate-400 font-bold"
+                    >
+                      {language === "hi"
+                        ? "इस चरण में वर्तमान में कोई सक्रिय रिकॉर्ड नहीं है।"
+                        : "No active records in this stage currently."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredFarmers.map((f) => {
+                    const isUploaded = f.billUploaded;
+
+                    return (
+                      <tr
+                        key={f.id}
+                        title={`${f.farmerName} (${f.id}) - ${f.village}, ${f.district}`}
+                        className="hover:bg-slate-50 transition"
+                      >
+                        {/* ITEM NAME */}
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-900 text-xs">
+                            {f.subScheme}
+                          </div>
+                        </td>
+
+                        {/* QUANTITY */}
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-slate-800 text-xs">
+                            {f.weightOrQuantity}
+                          </div>
+                        </td>
+
+                        {/* TOTAL AMOUNT */}
+                        <td className="py-3 px-3">
+                          <div className="font-black text-sm text-[#0a4b8f] font-mono">
+                            {f.subsidyAmount || f.moneyNeeded}
+                          </div>
+                        </td>
+
+                        {/* UPLOAD BILL */}
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            {isUploaded ? (
+                              <>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span className="font-mono truncate max-w-[150px]">
+                                    {f.billFileName || f.billNo || "Bill.pdf"}
+                                  </span>
+                                </span>
+                                <label
+                                  htmlFor={`bill-upload-change-${f.id}`}
+                                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition cursor-pointer"
+                                  title={
+                                    language === "hi"
+                                      ? "दूसरी फाइल चुनें"
+                                      : "Change File"
+                                  }
+                                >
+                                  {language === "hi" ? "बदलें" : "Change"}
+                                  <input
+                                    id={`bill-upload-change-${f.id}`}
+                                    type="file"
+                                    accept="image/*,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) =>
+                                      handleDirectBillUpload(f, e)
+                                    }
+                                  />
+                                </label>
+                              </>
+                            ) : (
+                              <label
+                                htmlFor={`bill-upload-${f.id}`}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black bg-[#0a4b8f] hover:bg-blue-800 active:scale-95 text-white shadow-sm shadow-blue-900/20 transition cursor-pointer"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5" />
+                                <span>
+                                  {language === "hi"
+                                    ? "बिल अपलोड करें"
+                                    : "Upload Bill"}
+                                </span>
+                                <input
+                                  id={`bill-upload-${f.id}`}
+                                  type="file"
+                                  accept="image/*,application/pdf"
+                                  className="hidden"
+                                  onChange={(e) => handleDirectBillUpload(f, e)}
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* ========================================================
+            CASE E2: STAGE 9 & OTHER STAGES
+            MP Agro Settlement / Generic view
+            ======================================================== */}
+        {!isStage1 &&
+          !isStage2 &&
+          !isGroupedConsignmentStage &&
+          !isStage6 &&
+          !isStage7 &&
+          !isStage8 && (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-3 w-8">
                       <input
                         type="checkbox"
-                        checked={isVendorChecked}
-                        onChange={() => toggleVendorSelection(v)}
-                        className="w-4 h-4 rounded text-[#0a4b8f] focus:ring-[#0a4b8f] cursor-pointer"
+                        checked={isAllSelected}
+                        onChange={toggleSelectAll}
+                        className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
                       />
-                      <span className="truncate">{v}</span>
-                    </label>
-                  );
-                })}
-              </div>
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "कृषक विवरण" : "Farmer Details"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "स्थान" : "Location"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "योजना / घटक" : "Scheme / Component"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "मांग वजन/मात्रा" : "Quantity"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "अंश राशि" : "Farmer Share"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "बिल अपलोड" : "Upload Bill"}
+                    </th>
+                    <th className="py-2.5 px-3">
+                      {language === "hi" ? "वेंडर भुगतान" : "Pay to Vendor"}
+                    </th>
+                    <th className="py-2.5 px-3 text-right">
+                      {language === "hi" ? "वेंडर रसीद देखें" : "View Vendor Receipt"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 font-medium text-slate-800">
+                  {filteredFarmers.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="py-8 text-center text-slate-400 font-bold"
+                      >
+                        {language === "hi"
+                          ? "इस चरण में वर्तमान में कोई सक्रिय रिकॉर्ड नहीं है।"
+                          : "No active records in this stage currently."}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredFarmers.map((f) => {
+                      const isChecked = selectedIds.includes(f.id);
+
+                      return (
+                        <tr
+                          key={f.id}
+                          className={`hover:bg-slate-50 transition ${isChecked ? "bg-sky-50/40" : ""}`}
+                        >
+                          <td className="py-2.5 px-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectRow(f.id)}
+                              className="w-4 h-4 rounded text-[#0a4b8f] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-900">
+                              {language === "hi"
+                                ? f.farmerNameHi
+                                : f.farmerName}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {f.id}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div>{f.district}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {f.block}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 max-w-xs">
+                            <div className="truncate font-semibold">
+                              {f.scheme}
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {f.subScheme}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 max-w-xs truncate">
+                            {f.weightOrQuantity}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-amber-700">
+                            {f.farmerShare}
+                          </td>
+
+                          {/* 1. Upload Bill Column */}
+                          <td className="py-2.5 px-3">
+                            {f.billUploaded ? (
+                              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                                  <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                  <span className="font-mono">{f.billFileName || f.billNo || "Bill.pdf"}</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBillFarmer(f);
+                                    setBillModalMode("view");
+                                  }}
+                                  className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-blue-700 bg-white hover:bg-blue-100 border border-blue-300 transition cursor-pointer flex items-center gap-1"
+                                  title={language === "hi" ? "बिल देखें" : "View Bill"}
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>{language === "hi" ? "देखें" : "View"}</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <label
+                                htmlFor={`s9-bill-upload-${f.id}`}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 shadow-2xs transition cursor-pointer"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5 text-slate-600" />
+                                <span>{language === "hi" ? "बिल अपलोड करें" : "Upload Bill"}</span>
+                                <input
+                                  id={`s9-bill-upload-${f.id}`}
+                                  type="file"
+                                  accept="image/*,application/pdf"
+                                  className="hidden"
+                                  onChange={(e) => handleDirectBillUpload(f, e)}
+                                />
+                              </label>
+                            )}
+                          </td>
+
+                          {/* 2. Pay to Vendor Column */}
+                          <td className="py-2.5 px-3">
+                            {f.vendorPaid ? (
+                              <div className="inline-flex flex-col items-start gap-0.5">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>{language === "hi" ? "भुगतान संपन्न" : "Paid"}</span>
+                                </span>
+                                {f.vendorPaymentTxnId && (
+                                  <span className="text-[10px] font-mono text-slate-500 font-bold">
+                                    {f.vendorPaymentTxnId}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setVendorQrFarmer(f)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0a4b8f] hover:bg-blue-800 text-white shadow-xs transition cursor-pointer whitespace-nowrap"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>{language === "hi" ? "वेंडर को भुगतान करें" : "Pay to Vendor"}</span>
+                              </button>
+                            )}
+                          </td>
+
+                          {/* 3. View Vendor Receipt Column */}
+                          <td className="py-2.5 px-3 text-right">
+                            {f.vendorPaid ? (
+                              <button
+                                type="button"
+                                onClick={() => onViewPaymentProof && onViewPaymentProof(f)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition cursor-pointer"
+                                title={
+                                  language === "hi"
+                                    ? "आधिकारिक वेंडर भुगतान पावती देखें"
+                                    : "View Official Vendor Payment Proof Receipt"
+                                }
+                              >
+                                <Receipt className="w-3.5 h-3.5 text-emerald-700" />
+                                <span>
+                                  {language === "hi"
+                                    ? "वेंडर रसीद देखें"
+                                    : "View Vendor Receipt"}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 font-bold text-xs">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           )}
-
-          {/* BATCH ACTION BUTTONS */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            {/* Stage 4 & 5 Extra Batch Buttons: Mark Received / Mark Pending */}
-            {(stage.stageNumber === 4 || stage.stageNumber === 5) && selectedIds.length > 0 && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleBatchStatusToggle('Received')}
-                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                >
-                  <CheckCheck className="w-3.5 h-3.5" />
-                  <span>{language === 'hi' ? "चयनित को 'Received' मार्क करें" : "Mark Selected as Received"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleBatchStatusToggle('Pending')}
-                  className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                >
-                  <span>{language === 'hi' ? "चयनित को 'Pending' मार्क करें" : "Mark Selected as Pending"}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Main Batch Forward Button */}
-            <div className="ml-auto">
-              <button
-                type="button"
-                onClick={handleBatchForward}
-                disabled={selectedIds.length === 0}
-                className={`px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer shadow-md ${
-                  selectedIds.length === 0
-                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
-                    : 'bg-[#0a4b8f] hover:bg-[#083c72] text-white active:scale-95'
-                }`}
-              >
-                <span>
-                  {stage.stageNumber === 1 &&
-                    (language === 'hi'
-                      ? `चयनित ${selectedIds.length} आवेदन MP Agro को प्रेषित करें (Forward Checked to MP Agro)`
-                      : `Forward ${selectedIds.length} Applications to MP Agro`)}
-                  {stage.stageNumber === 2 &&
-                    (language === 'hi'
-                      ? `चयनित ${selectedIds.length} आवेदन चयनित वेंडरों को प्रेषित करें (Forward to Selected Vendors)`
-                      : `Forward ${selectedIds.length} Applications to Selected Vendors`)}
-                  {stage.stageNumber === 3 &&
-                    (language === 'hi'
-                      ? `चयनित ${selectedIds.length} की पैकिंग व e-Bill बनाएं (Pack & Generate e-Bill)`
-                      : `Pack & Generate e-Bill for ${selectedIds.length} Applications`)}
-                  {stage.stageNumber === 4 &&
-                    (language === 'hi'
-                      ? `चयनित प्राप्त आवेदन जिला ADH को अग्रेषित करें (Forward Received to District ADH)`
-                      : `Forward Received Applications to District ADH`)}
-                  {stage.stageNumber === 5 &&
-                    (language === 'hi'
-                      ? `चयनित आवेदन संबंधित विकासखंड (Block) को भेजें (Forward to Respected Blocks)`
-                      : `Forward Applications to Respected Blocks`)}
-                  {stage.stageNumber === 6 &&
-                    (language === 'hi'
-                      ? `चयनित ${selectedIds.length} आवेदनों का SDHO सत्यापन पूर्ण करें (Complete SDHO Verification)`
-                      : `Complete SDHO Verification for ${selectedIds.length} Applications`)}
-                  {stage.stageNumber === 7 &&
-                    (language === 'hi'
-                      ? `चयनित ${selectedIds.length} कृषकों को वितरण संपन्न करें (Complete Handover to Farmers)`
-                      : `Complete Delivery for ${selectedIds.length} Farmers`)}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
+
+      {/* Krishak Payment QR Modal */}
+      <KrishakPaymentQRModal
+        farmer={qrFarmer}
+        onClose={() => setQrFarmer(null)}
+        onConfirmPayment={handlePaymentSuccess}
+        language={language}
+      />
+
+      {/* Farmer Share Receipt Modal */}
+      <FarmerReceiptModal
+        farmer={previewReceiptFarmer}
+        onClose={() => setPreviewReceiptFarmer(null)}
+        language={language}
+      />
+
+      {/* Vendor Material Tax Bill Modal (Stage 8 & 9) */}
+      <VendorBillModal
+        farmer={billFarmer}
+        mode={billModalMode}
+        onClose={() => setBillFarmer(null)}
+        onSubmitBill={handleVendorBillSubmit}
+        language={language}
+      />
+
+      {/* Vendor Payment Settlement QR Modal (Stage 9) */}
+      <VendorPaymentQRModal
+        farmer={vendorQrFarmer}
+        onClose={() => setVendorQrFarmer(null)}
+        onConfirmPayment={handleVendorPaymentSuccess}
+        language={language}
+      />
     </div>
   );
 };
