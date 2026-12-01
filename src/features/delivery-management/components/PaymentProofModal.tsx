@@ -102,6 +102,16 @@ export const PaymentProofModal: React.FC<PaymentProofModalProps> = ({
                 {farmer.subsidyAmount}
               </div>
             </div>
+            {farmer.vendorPaymentProofFileName && (
+              <div className="col-span-2 flex items-center justify-between text-xs pt-2 border-t border-slate-200">
+                <span className="text-slate-500 font-bold">
+                  {language === 'hi' ? 'संलग्न भुगतान बिल / रसीद:' : 'Attached Payment Proof Bill:'}
+                </span>
+                <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  {farmer.vendorPaymentProofFileName}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Audit Verification Trail */}

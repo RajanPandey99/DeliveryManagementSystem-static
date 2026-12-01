@@ -148,6 +148,8 @@ export interface FarmerApplication {
   vendorPaymentTxnId?: string;
   vendorPaymentProofUploaded?: boolean;
   vendorPaymentProofReceiptNo?: string;
+  vendorPaymentProofFileName?: string;
+  vendorPaymentProofFileUrl?: string;
   processCompleted: boolean;
 
   stageNotes?: string;

@@ -14,6 +14,7 @@ import {
   Receipt,
   Eye,
   Package,
+  Clock,
 } from "lucide-react";
 import type { FarmerApplication, StageConfig, ReceivingStatus } from "./types";
 import { FarmerReceiptModal } from "./components/FarmerReceiptModal";
@@ -195,8 +196,14 @@ export const StageView: React.FC<StageViewProps> = ({
           !f.delivered,
       );
     }
+    if (isStage8) {
+      // In Stage 8, show farmers whose items need bill upload as well as bills uploaded awaiting MP Agro settlement
+      return farmers.filter(
+        (f) => f.currentStage === 8 || (f.currentStage === 9 && !f.vendorPaid)
+      );
+    }
     return farmers.filter((f) => f.currentStage === stage.stageNumber);
-  }, [farmers, stage.stageNumber, isStage7]);
+  }, [farmers, stage.stageNumber, isStage7, isStage8]);
 
   // SDO Stage 7 inventory & available quantity calculations
   const sdoDistributedFarmers = useMemo(() => {
@@ -305,7 +312,7 @@ export const StageView: React.FC<StageViewProps> = ({
 
   // Active individual list (Stages 1, 2, 6, 7, 8, 9)
   const activeFarmersList =
-    (isStage1 || isStage2 || isStage6 || isStage7) && showDispatched
+    (isStage1 || isStage2 || isStage6 || isStage7 || isStage8) && showDispatched
       ? dispatchedFarmers
       : stageFarmers;
 
@@ -828,6 +835,7 @@ export const StageView: React.FC<StageViewProps> = ({
       vendorPaymentTxnId: txnId,
       vendorPaymentProofUploaded: true,
       vendorPaymentProofReceiptNo: `PAY-PROOF-${farmerId}`,
+      vendorPaymentProofFileName: `Payment_Receipt_${txnId}.pdf`,
       processCompleted: true,
     });
     setSuccessToast(
@@ -836,6 +844,46 @@ export const StageView: React.FC<StageViewProps> = ({
         : `Payment to vendor completed successfully (UTR: ${txnId})!`,
     );
     setTimeout(() => setSuccessToast(null), 3500);
+  };
+
+  const handleDirectPaymentProofUpload = (
+    farmer: FarmerApplication,
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const today = new Date().toISOString().split("T")[0];
+    const reader = new FileReader();
+    reader.onload = (loadEvent) => {
+      const result = loadEvent.target?.result as string;
+      const txnId =
+        farmer.vendorPaymentTxnId ||
+        `UTR-MPAGRO-${new Date().getFullYear()}-${Math.floor(10000000 + Math.random() * 90000000)}`;
+      const receiptNo =
+        farmer.vendorPaymentProofReceiptNo || `PAY-PROOF-${farmer.id}`;
+
+      onAdvanceFarmer(farmer.id, {
+        billVerified: true,
+        billVerificationDate: today,
+        vendorPaid: true,
+        vendorPaymentDate: today,
+        vendorPaymentTxnId: txnId,
+        vendorPaymentProofUploaded: true,
+        vendorPaymentProofReceiptNo: receiptNo,
+        vendorPaymentProofFileName: file.name,
+        vendorPaymentProofFileUrl: result,
+        processCompleted: true,
+      });
+
+      setSuccessToast(
+        language === "hi"
+          ? `वेंडर भुगतान प्रमाण बिल "${file.name}" सफलतापूर्वक अपलोड हुआ!`
+          : `Vendor payment proof bill "${file.name}" uploaded successfully!`,
+      );
+      setTimeout(() => setSuccessToast(null), 3500);
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleFileUpload = (
@@ -2327,7 +2375,7 @@ export const StageView: React.FC<StageViewProps> = ({
 
         {/* ========================================================
             CASE E1: STAGE 8 (Vendor Bill Upload)
-            Columns: ITEM NAME | QUANTITY | TOTAL AMOUNT | UPLOAD BILL
+            Columns: ITEM NAME | QUANTITY | TOTAL AMOUNT | UPLOAD BILL | VIEW RECEIPT
             ======================================================== */}
         {isStage8 && (
           <div className="overflow-x-auto rounded-2xl border border-slate-200">
@@ -2343,8 +2391,11 @@ export const StageView: React.FC<StageViewProps> = ({
                   <th className="py-2.5 px-4">
                     {language === "hi" ? "कुल राशि" : "TOTAL AMOUNT"}
                   </th>
-                  <th className="py-2.5 px-4 text-right">
+                  <th className="py-2.5 px-4 text-center">
                     {language === "hi" ? "बिल अपलोड" : "UPLOAD BILL"}
+                  </th>
+                  <th className="py-2.5 px-4 text-right">
+                    {language === "hi" ? "रसीद देखें" : "VIEW RECEIPT"}
                   </th>
                 </tr>
               </thead>
@@ -2352,7 +2403,7 @@ export const StageView: React.FC<StageViewProps> = ({
                 {filteredFarmers.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={4}
+                      colSpan={5}
                       className="py-8 text-center text-slate-400 font-bold"
                     >
                       {language === "hi"
@@ -2392,8 +2443,8 @@ export const StageView: React.FC<StageViewProps> = ({
                         </td>
 
                         {/* UPLOAD BILL */}
-                        <td className="py-3 px-4 text-right">
-                          <div className="inline-flex items-center gap-2 justify-end">
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center gap-2 justify-center">
                             {isUploaded ? (
                               <>
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
@@ -2402,6 +2453,18 @@ export const StageView: React.FC<StageViewProps> = ({
                                     {f.billFileName || f.billNo || "Bill.pdf"}
                                   </span>
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBillFarmer(f);
+                                    setBillModalMode("view");
+                                  }}
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold text-blue-700 bg-white hover:bg-blue-50 border border-blue-300 transition cursor-pointer flex items-center gap-1"
+                                  title={language === "hi" ? "बिल देखें" : "View Bill"}
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>{language === "hi" ? "देखें" : "View"}</span>
+                                </button>
                                 <label
                                   htmlFor={`bill-upload-change-${f.id}`}
                                   className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition cursor-pointer"
@@ -2444,6 +2507,36 @@ export const StageView: React.FC<StageViewProps> = ({
                               </label>
                             )}
                           </div>
+                        </td>
+
+                        {/* VIEW RECEIPT (Stage 8) */}
+                        <td className="py-3 px-4 text-right">
+                          {f.vendorPaid || f.vendorPaymentProofUploaded ? (
+                            <button
+                              type="button"
+                              onClick={() => onViewPaymentProof && onViewPaymentProof(f)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition cursor-pointer"
+                              title={
+                                language === "hi"
+                                  ? "MP एग्रो द्वारा जारी भुगतान पावती रसीद देखें"
+                                  : "View Official Payment Proof Receipt from MP Agro"
+                              }
+                            >
+                              <Receipt className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>
+                                {language === "hi"
+                                  ? "रसीद देखें"
+                                  : "View Receipt"}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              <span>
+                                {language === "hi" ? "लंबित" : "Pending"}
+                              </span>
+                            </span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -2492,13 +2585,10 @@ export const StageView: React.FC<StageViewProps> = ({
                       {language === "hi" ? "अंश राशि" : "Farmer Share"}
                     </th>
                     <th className="py-2.5 px-3">
-                      {language === "hi" ? "बिल अपलोड" : "Upload Bill"}
-                    </th>
-                    <th className="py-2.5 px-3">
-                      {language === "hi" ? "वेंडर भुगतान" : "Pay to Vendor"}
+                      {language === "hi" ? "बिल देखें" : "View Bill"}
                     </th>
                     <th className="py-2.5 px-3 text-right">
-                      {language === "hi" ? "वेंडर रसीद देखें" : "View Vendor Receipt"}
+                      {language === "hi" ? "बिल अपलोड" : "Upload Bill"}
                     </th>
                   </tr>
                 </thead>
@@ -2506,7 +2596,7 @@ export const StageView: React.FC<StageViewProps> = ({
                   {filteredFarmers.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={8}
                         className="py-8 text-center text-slate-400 font-bold"
                       >
                         {language === "hi"
@@ -2562,13 +2652,13 @@ export const StageView: React.FC<StageViewProps> = ({
                             {f.farmerShare}
                           </td>
 
-                          {/* 1. Upload Bill Column */}
+                          {/* 1. View Bill Column (Uploaded by Vendor in Stage 8) */}
                           <td className="py-2.5 px-3">
                             {f.billUploaded ? (
                               <div className="inline-flex items-center gap-1.5 flex-wrap">
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
                                   <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                                  <span className="font-mono">{f.billFileName || f.billNo || "Bill.pdf"}</span>
+                                  <span className="font-mono">{f.billFileName || f.billNo || "Tax_Invoice.pdf"}</span>
                                 </span>
                                 <button
                                   type="button"
@@ -2577,78 +2667,88 @@ export const StageView: React.FC<StageViewProps> = ({
                                     setBillModalMode("view");
                                   }}
                                   className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-blue-700 bg-white hover:bg-blue-100 border border-blue-300 transition cursor-pointer flex items-center gap-1"
-                                  title={language === "hi" ? "बिल देखें" : "View Bill"}
+                                  title={language === "hi" ? "वेंडर द्वारा अपलोड किया गया बिल देखें" : "View Bill Uploaded by Vendor"}
                                 >
                                   <Eye className="w-3 h-3" />
                                   <span>{language === "hi" ? "देखें" : "View"}</span>
                                 </button>
                               </div>
                             ) : (
-                              <label
-                                htmlFor={`s9-bill-upload-${f.id}`}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 shadow-2xs transition cursor-pointer"
-                              >
-                                <UploadCloud className="w-3.5 h-3.5 text-slate-600" />
-                                <span>{language === "hi" ? "बिल अपलोड करें" : "Upload Bill"}</span>
-                                <input
-                                  id={`s9-bill-upload-${f.id}`}
-                                  type="file"
-                                  accept="image/*,application/pdf"
-                                  className="hidden"
-                                  onChange={(e) => handleDirectBillUpload(f, e)}
-                                />
-                              </label>
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                <span>{language === "hi" ? "बिल लंबित" : "Bill Pending"}</span>
+                              </span>
                             )}
                           </td>
 
-                          {/* 2. Pay to Vendor Column */}
-                          <td className="py-2.5 px-3">
-                            {f.vendorPaid ? (
-                              <div className="inline-flex flex-col items-start gap-0.5">
+                          {/* 2. Upload Bill Column (Proof that MP Agro has paid to Vendor) */}
+                          <td className="py-2.5 px-3 text-right">
+                            {f.vendorPaid || f.vendorPaymentProofUploaded ? (
+                              <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                                   <span>{language === "hi" ? "भुगतान संपन्न" : "Paid"}</span>
                                 </span>
                                 {f.vendorPaymentTxnId && (
-                                  <span className="text-[10px] font-mono text-slate-500 font-bold">
+                                  <span className="text-[10px] font-mono text-slate-500 font-bold hidden sm:inline">
                                     {f.vendorPaymentTxnId}
                                   </span>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => onViewPaymentProof && onViewPaymentProof(f)}
+                                  className="px-2.5 py-1 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition cursor-pointer flex items-center gap-1"
+                                  title={
+                                    language === "hi"
+                                      ? "भुगतान रसीद / प्रमाण देखें"
+                                      : "View Payment Proof Receipt"
+                                  }
+                                >
+                                  <Receipt className="w-3.5 h-3.5 text-emerald-700" />
+                                  <span>{language === "hi" ? "रसीद देखें" : "View Receipt"}</span>
+                                </button>
+                                <label
+                                  htmlFor={`s9-payment-proof-change-${f.id}`}
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold text-slate-600 bg-white hover:bg-slate-100 border border-slate-300 transition cursor-pointer"
+                                  title={language === "hi" ? "रसीद बदलें" : "Change Receipt"}
+                                >
+                                  <span>{language === "hi" ? "बदलें" : "Change"}</span>
+                                  <input
+                                    id={`s9-payment-proof-change-${f.id}`}
+                                    type="file"
+                                    accept="image/*,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) => handleDirectPaymentProofUpload(f, e)}
+                                  />
+                                </label>
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setVendorQrFarmer(f)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#0a4b8f] hover:bg-blue-800 text-white shadow-xs transition cursor-pointer whitespace-nowrap"
-                              >
-                                <QrCode className="w-3.5 h-3.5" />
-                                <span>{language === "hi" ? "वेंडर को भुगतान करें" : "Pay to Vendor"}</span>
-                              </button>
-                            )}
-                          </td>
-
-                          {/* 3. View Vendor Receipt Column */}
-                          <td className="py-2.5 px-3 text-right">
-                            {f.vendorPaid ? (
-                              <button
-                                type="button"
-                                onClick={() => onViewPaymentProof && onViewPaymentProof(f)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 transition cursor-pointer"
-                                title={
-                                  language === "hi"
-                                    ? "आधिकारिक वेंडर भुगतान पावती देखें"
-                                    : "View Official Vendor Payment Proof Receipt"
-                                }
-                              >
-                                <Receipt className="w-3.5 h-3.5 text-emerald-700" />
-                                <span>
-                                  {language === "hi"
-                                    ? "वेंडर रसीद देखें"
-                                    : "View Vendor Receipt"}
-                                </span>
-                              </button>
-                            ) : (
-                              <span className="text-slate-400 font-bold text-xs">-</span>
+                              <div className="inline-flex items-center gap-2 justify-end">
+                                <label
+                                  htmlFor={`s9-payment-proof-upload-${f.id}`}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 shadow-2xs transition cursor-pointer"
+                                  title={language === "hi" ? "भुगतान प्रमाण रसीद अपलोड करें" : "Upload Payment Proof Bill/Receipt"}
+                                >
+                                  <UploadCloud className="w-3.5 h-3.5 text-[#0a4b8f]" />
+                                  <span>{language === "hi" ? "बिल अपलोड करें" : "Upload Bill"}</span>
+                                  <input
+                                    id={`s9-payment-proof-upload-${f.id}`}
+                                    type="file"
+                                    accept="image/*,application/pdf"
+                                    className="hidden"
+                                    onChange={(e) => handleDirectPaymentProofUpload(f, e)}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => setVendorQrFarmer(f)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0a4b8f] hover:bg-blue-800 text-white shadow-xs transition cursor-pointer whitespace-nowrap"
+                                  title={language === "hi" ? "QR से वेंडर को भुगतान करें" : "Pay to Vendor via QR"}
+                                >
+                                  <QrCode className="w-3.5 h-3.5" />
+                                  <span>{language === "hi" ? "भुगतान करें" : "Pay"}</span>
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
